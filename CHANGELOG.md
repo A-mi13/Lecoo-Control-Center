@@ -7,6 +7,55 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
+## [0.1.6-beta] - 2026-06-12
+
+A boot-reliability release. On a cold boot the daemon could lose a race
+against its own kernel driver and end up dead, leaving the GUI showing
+"daemon not reachable" until someone started the service by hand. That's
+fixed on two fronts.
+
+### Fixed
+- **Daemon survives the boot-time race with the `inpoutx64` kernel
+  driver.** Both `LecooControlDaemon` and the `inpoutx64` driver are
+  auto-start; on a cold boot the service could come up while the driver
+  was still initialising, so `IsInpOutDriverOpen()` returned 0 on the
+  first try and `RawPortIo::new()` hit a hard `bail!` with no retry — the
+  process exited (1067) and the service was left STOPPED until a manual
+  `sc start`. `RawPortIo::new()` now retries the open up to 10 times with
+  a 1 s back-off. Crucially, `inpoutx64.dll` opens the driver from its
+  `DllMain` (on load), *not* on every `IsInpOutDriverOpen()` call, so a
+  second `is_open()` on the same loaded library would keep returning 0;
+  each retry therefore drops the `Library` (libloading's `Drop` calls
+  `FreeLibrary`, unloading the DLL) and reloads it, forcing a fresh
+  `DllMain` → driver open against the (by then running) driver. The first
+  attempt still fires immediately, so a healthy boot is not slowed down.
+  Each failed attempt and the final give-up are logged. This is the same
+  class of boot-time race already worked around for EC port probing in
+  `0.1.2-beta`.
+
+### Changed
+- **Installer: the daemon service now auto-restarts on failure.** The MSI
+  adds a `util:ServiceConfig` (WixUtilExtension) to the `ServiceInstall`,
+  so the SCM restarts `LecooControlDaemon` on a crash with a 5 s delay and
+  resets the failure counter after a day of being healthy. WiX 3's
+  `util:ServiceConfig` takes a single restart delay (not the per-action
+  5 s / 10 s / 30 s ladder you'd get from `sc failure`), so all three
+  failure actions share the 5 s delay. This is belt-and-suspenders for
+  older installs and any future crash, complementing the in-daemon retry
+  above. No `tauri.conf.json` change was needed: tauri-bundler discovers
+  the `util` namespace from the `.wxs` and always links
+  `WixUtilExtension.dll` into `light`.
+
+### Docs
+- **Added a "Linux support" section** to `README.md`, `README_RU.md` and
+  `README_CN.md`. The GUI is Windows-only today (built, packaged and
+  tested on Windows); the upstream daemon has experimental Linux support
+  and the GUI code is largely platform-agnostic (the IPC layer already
+  abstracts named pipes vs. Unix sockets, and Windows-only paths have Unix
+  stubs), so a port is feasible but is not built or tested yet. The
+  "Daemon improvements" bullet was also updated from *planned* to reflect
+  that the Windows 11 25H2 service-start fix has now landed.
+
 ## [0.1.5-beta] - 2026-05-28
 
 ### Fixed
