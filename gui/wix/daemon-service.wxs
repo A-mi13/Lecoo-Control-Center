@@ -50,8 +50,10 @@
             process exits 1067 and the service is left STOPPED until someone
             runs `sc start` by hand. The daemon now retries the driver open
             internally, but this is belt-and-suspenders for older installs
-            and any future crash: SCM restarts after 5s, then 10s, then 30s,
-            and the failure counter resets after a day of being healthy.
+            and any future crash: SCM restarts the service 5s after each of
+            the first three failures (WiX 3's util:ServiceConfig has a single
+            shared delay, no per-action ladder), and the failure counter
+            resets after a day of being healthy.
           -->
           <util:ServiceConfig FirstFailureActionType="restart"
                               SecondFailureActionType="restart"
