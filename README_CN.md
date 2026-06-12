@@ -26,9 +26,13 @@
 - **Tauri 2 + React 桌面 GUI** —— 完整的控制界面:实时温度/转速磁贴、带时间窗的 uPlot 温度图、EC 风扇模式切换(自动 / 全速)、电源配置与 FlexiCharger 切换、键盘背光实时预览、LED 环呼吸动画构建器、Windows 风格标题栏(带连接状态)、托盘菜单(快速切换配置/风扇)、自启动、深浅自动主题,以及英语 / 俄语 / 中文本地化。*(此分叉存在的主要原因。)*
 - **将守护进程注册为 Windows 服务的 MSI 安装包** —— 单个 `LecooControlCenter_*.msi` 会安装 GUI、守护进程和 `inpoutx64.dll`,并将 `LecooControlDaemon` 注册为 LocalSystem 自启动服务。安装后 GUI 像普通程序一样打开 —— 无 UAC 提示,无需手动以管理员身份运行。
 - **应用内诊断,便于报告 Bug** —— Settings → Diagnostics → Copy diagnostics 会把 GUI 版本、操作系统信息、最近的守护进程错误和当前日志尾部打包为 markdown,直接粘贴到 GitHub issue 即可。Verbose logging 也在同一界面开关。
-- **守护进程改进(此分叉规划中)** —— 休眠唤醒后的状态恢复、Windows 11 25H2 自启动修复、EC I/O 锁竞争保护。**服务端风扇曲线**有意不放在本分叉,它属于上游守护进程(见*已知限制*)。进度记录在 [CHANGELOG.md](CHANGELOG.md)。
+- **守护进程改进(本分叉)** —— 休眠唤醒后的状态恢复、Windows 11 25H2 自启动修复(守护进程服务与 `inpoutx64` 内核驱动在开机时的竞争现在通过重试循环来化解,MSI 也将服务配置为失败后自动重启)、EC I/O 锁竞争保护。**服务端风扇曲线**有意不放在本分叉,它属于上游守护进程(见*已知限制*)。进度记录在 [CHANGELOG.md](CHANGELOG.md)。
 
 其余部分 —— EC HRAM 探测、PWM 控制、FlexiCharger 阈值、LED 环动画、IPC 线协议 —— 全部沿用上游。
+
+### Linux 支持
+
+GUI 目前仅支持 Windows:仅在 Windows 上构建、打包(MSI)和测试。上游守护进程具有实验性的 Linux 支持(通过 `/dev/port` 的 EC 后端和 `systemd` 服务),而 GUI 自身的代码大体上与平台无关 —— IPC 层已经抽象了 Windows 命名管道与 Unix 套接字,少数 Windows 专有路径(交流电状态、“打开日志文件夹”)也有 Unix 占位实现。因此将 GUI 移植到 Linux 是可行的,但**尚未构建或测试**(托盘、自定义标题栏、自启动和打包仍需在 Linux 上单独处理)。欢迎贡献。
 
 ## 状态
 

@@ -26,9 +26,13 @@ This fork adds and changes the following:
 - **Tauri 2 + React desktop GUI** — a full control surface for monitoring and configuration: live temperature/RPM tiles, a uPlot temperature chart with selectable time ranges, EC fan-mode switching (Auto / Full), power-profile and FlexiCharger limits, keyboard backlight with a live key preview, an LED-ring animation builder, Windows-style titlebar with live connection status, system tray with quick profile/fan submenus, autostart, light/dark/auto themes, and English/Russian/Chinese localisation. *(this is the main reason this fork exists.)*
 - **MSI installer that registers the daemon as a Windows Service** — one `LecooControlCenter_*.msi` installs the GUI, the daemon, and `inpoutx64.dll`, then registers `LecooControlDaemon` as a LocalSystem auto-start service. After install the GUI opens like any normal program — no UAC prompts, no manual `cargo run --release` from an Administrator shell.
 - **In-app diagnostics for bug reports** — Settings → Diagnostics → Copy diagnostics packages the GUI version, OS info, last daemon error, and a tail of the rotating log into a markdown block that can be pasted straight into a GitHub issue. Verbose logging can be toggled from the same screen.
-- **Daemon improvements (planned in this fork)** — resume-from-sleep state restore, Windows 11 25H2 service-start fix, and an EC I/O lock-contention guard. Server-side fan curve evaluation is intentionally **not** part of this fork — it belongs in the upstream daemon (see *Known limitations*). All progress is tracked in [CHANGELOG.md](CHANGELOG.md).
+- **Daemon improvements (this fork)** — resume-from-sleep state restore, a Windows 11 25H2 service-start fix (the boot-time race between the daemon service and the `inpoutx64` kernel driver is now ridden out with a retry loop, and the MSI configures the service to auto-restart on failure), and an EC I/O lock-contention guard. Server-side fan curve evaluation is intentionally **not** part of this fork — it belongs in the upstream daemon (see *Known limitations*). All progress is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 Everything else — EC HRAM probing, PWM control, FlexiCharger thresholds, LED ring animations, the IPC protocol on the wire — comes straight from upstream.
+
+### Linux support
+
+The GUI is currently Windows-only: it is built, packaged (MSI) and tested on Windows. The upstream daemon has experimental Linux support (a `/dev/port` EC backend and a `systemd` service), and the GUI's own code is largely platform-agnostic — the IPC layer already abstracts Windows named pipes vs. Unix sockets, and the few Windows-only paths (AC-status, "open log folder") have Unix stubs. A GUI port to Linux is therefore feasible, but it has **not** been built or tested yet (tray, custom titlebar, autostart and packaging still need a real Linux pass). Contributions welcome.
 
 ## Status
 
