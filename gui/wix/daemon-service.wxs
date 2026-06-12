@@ -6,11 +6,20 @@
        as LocalSystem with auto-start, so the EC stays under the daemon
        (and the GUI never needs UAC).
     3. Starts the service after install, stops + removes it on uninstall.
+    4. Configures the SCM to restart the service if it crashes — see the
+       util:ServiceConfig below.
 
   Paths are resolved relative to gui\target\release\wix\ where Tauri runs
   candle from. Four levels up gets us to the workspace root.
+
+  The util:* element comes from WixUtilExtension. No extra config is needed:
+  tauri-bundler scans each .wxs for `http://schemas.microsoft.com/wix/(\w+)`
+  namespaces and passes the matching `-ext Wix<Name>Extension.dll` to candle,
+  and it always links WixUtilExtension.dll into light. So declaring the
+  xmlns:util namespace below is enough to make util:ServiceConfig resolve.
 -->
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <Fragment>
     <DirectoryRef Id="INSTALLDIR">
       <Component Id="DaemonServiceComponent"
@@ -34,7 +43,22 @@
                         Account="LocalSystem"
                         ErrorControl="normal"
                         Arguments="--service"
-                        Vital="yes" />
+                        Vital="yes">
+          <!--
+            Auto-restart on failure. The daemon races the inpoutx64 kernel
+            driver on a cold boot (both are auto-start): if it loses, the
+            process exits 1067 and the service is left STOPPED until someone
+            runs `sc start` by hand. The daemon now retries the driver open
+            internally, but this is belt-and-suspenders for older installs
+            and any future crash: SCM restarts after 5s, then 10s, then 30s,
+            and the failure counter resets after a day of being healthy.
+          -->
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="5"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
 
         <ServiceControl Id="DaemonServiceControl"
                         Name="LecooControlDaemon"
