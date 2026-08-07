@@ -5,6 +5,7 @@ import { Titlebar } from '@/components/Titlebar';
 import { DaemonOverlay } from '@/components/DaemonOverlay';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useTelemetrySubscription } from '@/hooks/useTelemetrySubscription';
+import { useCapabilitiesSubscription } from '@/hooks/useCapabilitiesSubscription';
 import Overview from '@/pages/Overview';
 import Fans from '@/pages/Fans';
 import Power from '@/pages/Power';
@@ -15,6 +16,7 @@ import Settings from '@/pages/Settings';
 
 function GlobalSubscriptions() {
   useTelemetrySubscription();
+  useCapabilitiesSubscription();
   return null;
 }
 

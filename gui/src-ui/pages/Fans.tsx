@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { useTelemetryStore } from '@/stores/telemetry';
+import { useCapabilitiesStore } from '@/stores/capabilities';
 
 type FanArg = 'Cpu' | 'Gpu';
 type FanMode = 'Auto' | 'Full';
@@ -11,6 +12,13 @@ type FanMode = 'Auto' | 'Full';
 export default function Fans() {
   const { t } = useTranslation();
   const latest = useTelemetryStore((s) => s.latest);
+  const caps = useCapabilitiesStore((s) => s.caps);
+
+  // Which fans this board actually exposes. Until capabilities arrive we
+  // assume both, matching how the fork behaved before discovery existed.
+  const hasCpuFan = caps ? caps.fans.some((f) => f.index === 'cpu') : true;
+  const hasGpuFan = caps ? caps.fans.some((f) => f.index === 'gpu') : true;
+  const noFans = caps != null && caps.fans.length === 0;
 
   const [cpuMode, setCpuMode] = useState<FanMode>('Auto');
   const [gpuMode, setGpuMode] = useState<FanMode>('Auto');
@@ -39,28 +47,40 @@ export default function Fans() {
         <p className="text-xs text-mute font-mono mt-0.5">{t('fans.subtitle')}</p>
       </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <FanColumn
-          name="CPU"
-          temp={latest?.cpuTempC ?? null}
-          rpm={latest?.cpuFanRpm ?? null}
-          tempLabel={t('fans.cpu_temp')}
-          mode={cpuMode}
-          onMode={(m) => applyMode('Cpu', m)}
-          err={err?.fan === 'Cpu' ? err.msg : null}
-          t={t}
-        />
-        <FanColumn
-          name="GPU"
-          temp={latest?.sysTempC ?? null}
-          rpm={latest?.gpuFanRpm ?? null}
-          tempLabel={t('fans.sys_temp')}
-          mode={gpuMode}
-          onMode={(m) => applyMode('Gpu', m)}
-          err={err?.fan === 'Gpu' ? err.msg : null}
-          t={t}
-        />
-      </div>
+      {noFans ? (
+        <Card title={t('fans.mode_title')}>
+          <p className="text-xs text-mute font-mono">
+            {t('fans.unsupported', { board: caps?.board ?? '' })}
+          </p>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {hasCpuFan ? (
+            <FanColumn
+              name="CPU"
+              temp={latest?.cpuTempC ?? null}
+              rpm={latest?.cpuFanRpm ?? null}
+              tempLabel={t('fans.cpu_temp')}
+              mode={cpuMode}
+              onMode={(m) => applyMode('Cpu', m)}
+              err={err?.fan === 'Cpu' ? err.msg : null}
+              t={t}
+            />
+          ) : null}
+          {hasGpuFan ? (
+            <FanColumn
+              name="GPU"
+              temp={latest?.sysTempC ?? null}
+              rpm={latest?.gpuFanRpm ?? null}
+              tempLabel={t('fans.sys_temp')}
+              mode={gpuMode}
+              onMode={(m) => applyMode('Gpu', m)}
+              err={err?.fan === 'Gpu' ? err.msg : null}
+              t={t}
+            />
+          ) : null}
+        </div>
+      )}
 
       <Card title={t('fans.curve_disabled_title')}>
         <p className="text-sm text-text">{t('fans.curve_disabled_body')}</p>

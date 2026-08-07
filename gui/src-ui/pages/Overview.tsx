@@ -106,8 +106,8 @@ export default function Overview() {
         <BatteryCard
           title={t('overview.battery.title')}
           percent={latest?.batteryPercent ?? null}
-          limitMin={latest?.chargeLimitMin ?? 0}
-          limitMax={latest?.chargeLimitMax ?? 0}
+          limitMin={latest?.charge.limitMin ?? 0}
+          limitMax={latest?.charge.limitMax ?? 0}
           acConnected={latest?.acConnected ?? null}
           t={t}
         />

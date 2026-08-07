@@ -11,15 +11,130 @@ pub struct Telemetry {
     pub gpu_fan_rpm: u32,
     /// Battery state-of-charge in percent (0..=100).
     pub battery_percent: u8,
-    /// Configured FlexiCharger limits: at battery_percent <= min the EC starts
-    /// charging, and at battery_percent >= max it stops. (0, 0) means "Full
-    /// capacity" (no limit).
-    pub charge_limit_min: u8,
-    pub charge_limit_max: u8,
+    /// Charge intent as reported by the daemon, plus the thresholds actually
+    /// in force. Replaces the old raw (min, max) pair.
+    pub charge: ChargeState,
     /// AC adapter plugged in, as reported by Windows' GetSystemPowerStatus.
     /// None means the GUI couldn't query the OS this tick.
     pub ac_connected: Option<bool>,
     pub timestamp_ms: u64,
+}
+
+/// Charge state for the UI. `desired` is what the user asked for, `effective`
+/// is what the EC is currently honouring — they differ while a precondition is
+/// unmet, in which case `pending` holds the daemon's reason verbatim.
+#[derive(Clone, Debug, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChargeState {
+    /// Intent key matching one of `CapabilitiesView::charge_presets[].key`.
+    pub desired: String,
+    pub effective: String,
+    /// Thresholds in force: charging starts at <= min and stops at >= max.
+    /// (0, 0) means no limit is applied.
+    pub limit_min: u8,
+    pub limit_max: u8,
+    /// Why `desired` isn't in force yet, straight from the daemon. Meant to be
+    /// shown as-is (tooltip / inline note), never parsed.
+    pub pending: Option<String>,
+}
+
+/// What the connected board actually supports, flattened for the frontend so
+/// the UI can gate controls instead of assuming our own hardware.
+#[derive(Clone, Debug, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilitiesView {
+    pub board: String,
+    pub daemon_version: String,
+    /// One entry per fan the board exposes, in daemon order.
+    pub fans: Vec<FanCapView>,
+    /// Sensor roles present, lowercased ("cpu", "sys").
+    pub sensors: Vec<String>,
+    /// Power profiles this board accepts ("Silent"/"Default"/"Performance").
+    pub power_profiles: Vec<String>,
+    pub kbd_on_off: bool,
+    pub kbd_levels: bool,
+    pub kbd_custom: bool,
+    pub led_on_off: bool,
+    pub led_brightness: bool,
+    pub led_animation: bool,
+    pub battery_leds: bool,
+    pub charge_supported: bool,
+    /// Bounds for a user-defined range, when the board allows one at all.
+    pub charge_custom_range: Option<(u8, u8)>,
+    /// Charge presets already resolved by the daemon for this board. The GUI
+    /// renders exactly these — it never maps a name to an intent itself.
+    pub charge_presets: Vec<ChargePresetView>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FanCapView {
+    /// "cpu" or "gpu", matching ipc::FanIndex.
+    pub index: String,
+    pub duty_max: u8,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChargePresetView {
+    /// Daemon-supplied preset name, used as the i18n lookup key.
+    pub name: String,
+    /// Opaque intent key to hand back to `set_charge_intent`.
+    pub key: String,
+    /// Threshold range for Preserve intents with an explicit range, so the UI
+    /// can label the button without decoding the key.
+    pub range: Option<(u8, u8)>,
+}
+
+impl From<&ipc::Capabilities> for CapabilitiesView {
+    fn from(c: &ipc::Capabilities) -> Self {
+        Self {
+            board: c.board.clone(),
+            daemon_version: c.daemon_version.clone(),
+            fans: c
+                .fans
+                .iter()
+                .map(|f| FanCapView {
+                    index: match f.index {
+                        ipc::FanIndex::Cpu => "cpu".into(),
+                        ipc::FanIndex::Gpu => "gpu".into(),
+                    },
+                    duty_max: f.duty_max,
+                })
+                .collect(),
+            sensors: c
+                .sensors
+                .iter()
+                .map(|s| match s {
+                    ipc::SensorRole::Cpu => "cpu".to_string(),
+                    ipc::SensorRole::Sys => "sys".to_string(),
+                })
+                .collect(),
+            power_profiles: c.power_profiles.iter().map(|p| p.to_string()).collect(),
+            kbd_on_off: c.kbd.on_off,
+            kbd_levels: c.kbd.levels,
+            kbd_custom: c.kbd.custom,
+            led_on_off: c.led.on_off,
+            led_brightness: c.led.brightness,
+            led_animation: c.led.animation,
+            battery_leds: c.battery_leds,
+            charge_supported: c.charge.supported,
+            charge_custom_range: c.charge.custom_range,
+            charge_presets: c
+                .charge
+                .presets
+                .iter()
+                .map(|(name, intent)| ChargePresetView {
+                    name: name.clone(),
+                    key: crate::ipc_client::intent_key(intent),
+                    range: match intent {
+                        ipc::ChargeIntent::Preserve(Some(r)) => Some((r.min, r.max)),
+                        _ => None,
+                    },
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -35,6 +150,10 @@ pub struct AppState {
     pub last_telemetry: RwLock<Option<Telemetry>>,
     pub connection: RwLock<ConnectionStatus>,
     pub last_connection_error: RwLock<Option<String>>,
+    /// Board capabilities, fetched once per connection. None until the first
+    /// successful handshake, and cleared when the daemon goes away so a
+    /// different board can't inherit the previous one's capabilities.
+    pub capabilities: RwLock<Option<CapabilitiesView>>,
     /// Notify the poller to skip its reconnect delay (user clicked "Retry
     /// now") or to wake up immediately after a paused interval.
     pub reconnect_signal: Notify,
@@ -55,6 +174,7 @@ impl AppState {
             last_telemetry: RwLock::new(None),
             connection: RwLock::new(ConnectionStatus::Disconnected),
             last_connection_error: RwLock::new(None),
+            capabilities: RwLock::new(None),
             reconnect_signal: Notify::new(),
             poll_paused: AtomicBool::new(false),
             poll_interval_ms: std::sync::atomic::AtomicU64::new(3000),

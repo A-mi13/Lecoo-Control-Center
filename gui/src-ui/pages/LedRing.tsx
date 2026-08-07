@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { Slider } from '@/components/Slider';
+import { useCapabilitiesStore } from '@/stores/capabilities';
 import {
   BRIGHTNESS_OPTIONS,
   BRIGHTNESS_PCT,
@@ -29,6 +30,22 @@ const DEFAULT_CONFIG: BreathConfig = PRESETS.smooth;
 
 export default function LedRing() {
   const { t } = useTranslation();
+  const caps = useCapabilitiesStore((s) => s.caps);
+
+  // Assume the full mode set until the daemon tells us otherwise.
+  const hasRing = caps ? caps.ledOnOff || caps.ledBrightness : true;
+  const hasBrightness = caps ? caps.ledBrightness : true;
+  const hasAnimation = caps ? caps.ledAnimation : true;
+
+  // Only offer modes this board can honour. Auto is always available when a
+  // ring exists — it just hands control back to the EC.
+  const modeOptions = MODE_OPTIONS.filter(
+    (o) =>
+      o.value === 'Auto' ||
+      (o.value === 'Static' && hasBrightness) ||
+      (o.value === 'Animation' && hasAnimation),
+  );
+
   const [mode, setMode] = useState<Mode>('Auto');
   const [staticValue, setStaticValue] = useState(128);
   const [config, setConfig] = useState<BreathConfig>(DEFAULT_CONFIG);
@@ -90,25 +107,37 @@ export default function LedRing() {
           </h1>
           <p className="text-xs text-mute font-mono mt-0.5">{t('led.subtitle')}</p>
         </div>
-        <Segment options={MODE_OPTIONS} value={mode} onChange={applyMode} />
+        {hasRing ? (
+          <Segment options={modeOptions} value={mode} onChange={applyMode} />
+        ) : null}
       </header>
 
-      {mode === 'Auto' ? <AutoCard t={t} /> : null}
-      {mode === 'Static' ? (
-        <StaticCard
-          value={staticValue}
-          onChange={setStaticValue}
-          onCommit={commitStatic}
-          t={t}
-        />
-      ) : null}
-      {mode === 'Animation' ? (
+      {!hasRing ? (
+        <Card title={t('led.auto.title')}>
+          <p className="text-xs text-mute font-mono">
+            {t('led.unsupported', { board: caps?.board ?? '' })}
+          </p>
+        </Card>
+      ) : (
         <>
-          <PreviewCard config={config} t={t} />
-          <BuilderCard config={config} onChange={commitConfig} t={t} />
-          <PresetGallery onPick={applyPreset} t={t} />
+          {mode === 'Auto' ? <AutoCard t={t} /> : null}
+          {mode === 'Static' ? (
+            <StaticCard
+              value={staticValue}
+              onChange={setStaticValue}
+              onCommit={commitStatic}
+              t={t}
+            />
+          ) : null}
+          {mode === 'Animation' ? (
+            <>
+              <PreviewCard config={config} t={t} />
+              <BuilderCard config={config} onChange={commitConfig} t={t} />
+              <PresetGallery onPick={applyPreset} t={t} />
+            </>
+          ) : null}
         </>
-      ) : null}
+      )}
 
       {err ? <p className="text-xs text-warn font-mono">{err}</p> : null}
     </div>

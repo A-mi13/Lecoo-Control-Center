@@ -3,17 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
+import { useCapabilitiesStore } from '@/stores/capabilities';
 
 type Profile = 'Silent' | 'Default' | 'Performance';
 
-const EC_VALUES: Record<Profile, string> = {
-  Silent: '0x01',
-  Default: '0x02',
-  Performance: '0x03',
-};
+const ALL_PROFILES: Profile[] = ['Silent', 'Default', 'Performance'];
 
 export default function Power() {
   const { t } = useTranslation();
+  const caps = useCapabilitiesStore((s) => s.caps);
   const [current, setCurrent] = useState<Profile>('Default');
   const [appliedAt, setAppliedAt] = useState<string>('—');
   const [busy, setBusy] = useState(false);
@@ -34,7 +32,14 @@ export default function Power() {
     }
   }
 
-  const options = (['Silent', 'Default', 'Performance'] as Profile[]).map((p) => ({
+  // Only offer profiles this board accepts. The daemon reports them by name;
+  // an empty list means the board has no power-profile register at all.
+  const supported: Profile[] = caps
+    ? ALL_PROFILES.filter((p) => caps.powerProfiles.includes(p))
+    : ALL_PROFILES;
+  const noProfiles = caps != null && caps.powerProfiles.length === 0;
+
+  const options = supported.map((p) => ({
     label: t(`overview.profile.${p.toLowerCase()}`, p),
     value: p,
   }));
@@ -49,17 +54,28 @@ export default function Power() {
       </header>
 
       <Card title={t('power.profile_label')}>
-        <Segment options={options} value={current} onChange={apply} disabled={busy} />
-        <p className="text-sm text-text mt-4">
-          {t(`power.description.${current.toLowerCase()}`)}
-        </p>
-        {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
+        {noProfiles ? (
+          <p className="text-xs text-mute font-mono">
+            {t('power.unsupported', { board: caps?.board ?? '' })}
+          </p>
+        ) : (
+          <>
+            <Segment options={options} value={current} onChange={apply} disabled={busy} />
+            <p className="text-sm text-text mt-4">
+              {t(`power.description.${current.toLowerCase()}`)}
+            </p>
+            {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
+          </>
+        )}
       </Card>
 
+      {/* The EC register value used to be shown here, but the mapping now
+          lives in per-board profiles in the daemon, so the GUI can't state it
+          without guessing. Report the detected board instead. */}
       <Card title={t('power.diagnostics')}>
         <div className="flex justify-between text-sm py-2 border-b border-border">
-          <span className="text-mute font-mono text-xs">EC value</span>
-          <span className="text-text-strong font-mono">{EC_VALUES[current]}</span>
+          <span className="text-mute font-mono text-xs">{t('power.board')}</span>
+          <span className="text-text-strong font-mono">{caps?.board ?? '—'}</span>
         </div>
         <div className="flex justify-between text-sm py-2">
           <span className="text-mute font-mono text-xs">{t('power.applied_at')}</span>

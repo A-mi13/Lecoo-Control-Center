@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { Slider } from '@/components/Slider';
+import { useCapabilitiesStore } from '@/stores/capabilities';
 
 type Preset = 'Off' | 'Low' | 'Medium' | 'High';
 
@@ -16,6 +17,14 @@ const PRESET_LEVELS: Record<Preset, number> = {
 
 export default function Keyboard() {
   const { t } = useTranslation();
+  const caps = useCapabilitiesStore((s) => s.caps);
+
+  // Until capabilities arrive, assume the full control set (pre-discovery
+  // behaviour). Once known, hide what the board can't do.
+  const hasBacklight = caps ? caps.kbdOnOff || caps.kbdLevels : true;
+  const hasLevels = caps ? caps.kbdLevels : true;
+  const hasCustom = caps ? caps.kbdCustom : true;
+
   const [preset, setPreset] = useState<Preset | null>('Medium');
   const [custom, setCustom] = useState<number>(170);
   const [err, setErr] = useState<string | null>(null);
@@ -63,29 +72,46 @@ export default function Keyboard() {
         <p className="text-xs text-mute font-mono mt-0.5">{t('keyboard.subtitle')}</p>
       </header>
 
-      <Card title={t('keyboard.preset_label')}>
-        <Segment
-          options={presetOptions}
-          value={preset ?? 'Off'}
-          onChange={(v) => applyPreset(v)}
-        />
-      </Card>
+      {!hasBacklight ? (
+        <Card title={t('keyboard.preset_label')}>
+          <p className="text-xs text-mute font-mono">
+            {t('keyboard.unsupported', { board: caps?.board ?? '' })}
+          </p>
+        </Card>
+      ) : (
+        <>
+          {hasLevels ? (
+            <Card title={t('keyboard.preset_label')}>
+              <Segment
+                options={presetOptions}
+                value={preset ?? 'Off'}
+                onChange={(v) => applyPreset(v)}
+              />
+              {err && !hasCustom ? (
+                <p className="text-xs text-warn font-mono mt-3">{err}</p>
+              ) : null}
+            </Card>
+          ) : null}
 
-      <Card title={t('keyboard.custom_label')}>
-        <Slider
-          min={0}
-          max={255}
-          value={custom}
-          onChange={setCustom}
-          onCommit={commitCustom}
-          unit="/255"
-        />
-        {err ? <p className="text-xs text-warn font-mono mt-3">{err}</p> : null}
-      </Card>
+          {hasCustom ? (
+            <Card title={t('keyboard.custom_label')}>
+              <Slider
+                min={0}
+                max={255}
+                value={custom}
+                onChange={setCustom}
+                onCommit={commitCustom}
+                unit="/255"
+              />
+              {err ? <p className="text-xs text-warn font-mono mt-3">{err}</p> : null}
+            </Card>
+          ) : null}
 
-      <Card title={t('keyboard.preview_label')}>
-        <KeyboardPreview opacity={previewOpacity} />
-      </Card>
+          <Card title={t('keyboard.preview_label')}>
+            <KeyboardPreview opacity={previewOpacity} />
+          </Card>
+        </>
+      )}
     </div>
   );
 }

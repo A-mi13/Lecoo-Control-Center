@@ -85,7 +85,8 @@
       "panic": "恐慌",
       "sonar": "声呐",
       "toxic": "毒性"
-    }
+    },
+    "unsupported": "此主板({{board}})不支持 LED 环。"
   },
   "fans": {
     "title": "风扇",
@@ -103,6 +104,7 @@
       "auto": "EC 根据激活的电源配置,按内置温控表自动设定风扇转速。",
       "full": "覆盖温控表——两个风扇都全速运转。请谨慎使用,EC 会一直保持该状态,直到切换回 Auto。"
     },
+    "unsupported": "此主板({{board}})不支持风扇控制。",
     "curve_disabled_title": "自定义风扇曲线",
     "curve_disabled_body": "自定义曲线已在 0.1.2-beta 移除。客户端评估曲线意味着 GUI 每数百毫秒就要访问一次 EC,而这些主板会因此触发 SMI(DPC 延迟、声音卡顿、游戏掉帧)。服务端实现属于上游守护进程,在此之前正确做法是使用 EC 自带的温控表(自动模式)。"
   },
@@ -112,6 +114,8 @@
     "profile_label": "配置",
     "diagnostics": "诊断",
     "applied_at": "应用时间",
+    "board": "主板",
+    "unsupported": "此主板({{board}})不支持电源配置。",
     "description": {
       "silent": "最低风扇转速,较低 TDP — 安静办公。",
       "default": "性能与静音的平衡。",
@@ -122,19 +126,23 @@
     "title": "电池",
     "subtitle": "FlexiCharger 充电限制",
     "limit_label": "充电限制",
-    "limit": {
-      "FullCapacity": "满容量",
-      "HighCapacity": "高容量",
-      "Balanced": "均衡",
-      "MaximumLifespan": "最长寿命",
-      "DeskMode": "桌面模式"
+    "unsupported": "此主板({{board}})不支持充电限制。",
+    "waiting": "正在等待守护进程返回支持的预设…",
+    "preset": {
+      "full": "满容量",
+      "high": "高容量",
+      "balanced": "均衡",
+      "lifespan": "最长寿命",
+      "desk": "桌面模式",
+      "hold": "保持电量"
     },
-    "limit_desc": {
-      "FullCapacity": "充至 100%。续航最大,损耗最快。",
-      "HighCapacity": "充至 90–95%。轻度保护。",
-      "Balanced": "充至 70–80%。日常默认。",
-      "MaximumLifespan": "充至 55–60%。长期存放。",
-      "DeskMode": "充至 40–50%。常接电源。"
+    "preset_desc": {
+      "full": "充至 100%。续航最大,损耗最快。",
+      "high": "充至 90–95%。轻度保护。",
+      "balanced": "充至 70–80%。日常默认。",
+      "lifespan": "限制充电以延长电池寿命。",
+      "desk": "充至 40–50%。常接电源。",
+      "hold": "暂停充电并保持当前电量。"
     }
   },
   "keyboard": {
@@ -148,7 +156,8 @@
       "low": "低",
       "medium": "中",
       "high": "高"
-    }
+    },
+    "unsupported": "此主板({{board}})不支持键盘背光。"
   },
   "daemon_overlay": {
     "disconnected_title": "无法连接守护进程",
@@ -180,9 +189,20 @@
       "auto_check_updates": "自动检查更新",
       "verbose_logging": "详细日志"
     },
-    "temp": { "celsius": "°C", "fahrenheit": "°F" },
-    "poll": { "3": "3秒", "5": "5秒", "10": "10秒" },
-    "history": { "5": "5分", "30": "30分", "120": "2小时" },
+    "temp": {
+      "celsius": "°C",
+      "fahrenheit": "°F"
+    },
+    "poll": {
+      "3": "3秒",
+      "5": "5秒",
+      "10": "10秒"
+    },
+    "history": {
+      "5": "5分",
+      "30": "30分",
+      "120": "2小时"
+    },
     "daemon": {
       "status": "状态",
       "version": "版本",

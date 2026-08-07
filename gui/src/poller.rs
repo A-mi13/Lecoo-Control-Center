@@ -33,8 +33,31 @@ async fn run(app: AppHandle) {
         set_status(&app, &state, ConnectionStatus::Connecting);
 
         let mut client = match IpcClient::connect() {
-            Ok(c) => {
+            Ok(mut c) => {
                 let version = c.daemon_version;
+
+                // Capabilities are static per board, so fetch them once here
+                // rather than on every tick. A failure is not fatal: the UI
+                // falls back to showing controls ungated, which is how the
+                // fork behaved before capability discovery existed.
+                match c.fetch_capabilities() {
+                    Ok(caps) => {
+                        tracing::info!(
+                            "board {} (daemon {}), {} fan(s), charge presets: {}",
+                            caps.board,
+                            caps.daemon_version,
+                            caps.fans.len(),
+                            caps.charge_presets.len()
+                        );
+                        *state.capabilities.write() = Some(caps.clone());
+                        let _ = app.emit("capabilities", &caps);
+                    }
+                    Err(e) => {
+                        tracing::warn!("capability discovery failed: {e}");
+                        *state.capabilities.write() = None;
+                    }
+                }
+
                 set_status(&app, &state, ConnectionStatus::Connected { daemon_version: version });
                 c
             }
@@ -74,6 +97,10 @@ async fn run(app: AppHandle) {
                     let msg = e.to_string();
                     tracing::warn!("poll failed, will reconnect: {msg}");
                     *state.last_connection_error.write() = Some(msg);
+                    // Drop the cached capabilities: the next daemon we reach
+                    // may be a different build, or the machine may have
+                    // resumed onto a different board profile.
+                    *state.capabilities.write() = None;
                     break;
                 }
             }

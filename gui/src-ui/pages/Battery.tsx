@@ -3,53 +3,55 @@ import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { useTelemetryStore } from '@/stores/telemetry';
+import { useCapabilitiesStore, type ChargePreset } from '@/stores/capabilities';
 
-type Limit =
-  | 'FullCapacity'
-  | 'HighCapacity'
-  | 'Balanced'
-  | 'MaximumLifespan'
-  | 'DeskMode';
+type ApplyOutcome =
+  | { kind: 'applied' }
+  | { kind: 'pending'; reason: string };
 
-const LIMITS: { key: Limit; pctLabel: string; min: number; max: number }[] = [
-  { key: 'FullCapacity', pctLabel: '100%', min: 0, max: 0 },
-  { key: 'HighCapacity', pctLabel: '90–95%', min: 90, max: 95 },
-  { key: 'Balanced', pctLabel: '70–80%', min: 70, max: 80 },
-  { key: 'MaximumLifespan', pctLabel: '55–60%', min: 55, max: 60 },
-  { key: 'DeskMode', pctLabel: '40–50%', min: 40, max: 50 },
-];
-
-function limitFromPercents(min: number, max: number): Limit | null {
-  return LIMITS.find((l) => l.min === min && l.max === max)?.key ?? null;
+/** Percent label for a preset: an explicit range, or 100% for Full. */
+function pctLabel(p: ChargePreset): string {
+  if (p.range) return `${p.range[0]}–${p.range[1]}%`;
+  return p.key === 'full' ? '100%' : '';
 }
 
 export default function Battery() {
   const { t } = useTranslation();
   const latest = useTelemetryStore((s) => s.latest);
-  const [current, setCurrent] = useState<Limit | null>(null);
+  const caps = useCapabilitiesStore((s) => s.caps);
+
+  // Optimistic selection, held only while an apply is in flight. Once the
+  // daemon reports back we defer to its value entirely.
+  const [inFlight, setInFlight] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
-  // Sync the selected limit with whatever the daemon actually has set.
-  // We only adopt the daemon's value while no apply is in flight — otherwise
-  // an in-flight click would flicker back.
+  const presets = caps?.chargePresets ?? [];
+  // The daemon is the source of truth for what's active; fall back to the
+  // in-flight key so the selection doesn't flicker mid-request.
+  const current = busy ? inFlight : (latest?.charge.desired ?? null);
+  const pending = latest?.charge.pending ?? null;
+
+  // Clear a stale precondition note once the daemon reports it resolved.
   useEffect(() => {
-    if (busy || !latest) return;
-    const decoded = limitFromPercents(latest.chargeLimitMin, latest.chargeLimitMax);
-    if (decoded && decoded !== current) {
-      setCurrent(decoded);
-    }
-  }, [latest, busy, current]);
+    if (!pending) setNote(null);
+  }, [pending]);
 
-  async function apply(limit: Limit) {
-    if (busy || limit === current) return;
+  async function apply(preset: ChargePreset) {
+    if (busy || preset.key === current) return;
     setBusy(true);
+    setInFlight(preset.key);
     setErr(null);
+    setNote(null);
     try {
-      await invoke('set_charge_limit', { limit });
-      setCurrent(limit);
+      const outcome = await invoke<ApplyOutcome>('set_charge_intent', {
+        key: preset.key,
+      });
+      if (outcome.kind === 'pending') setNote(outcome.reason);
     } catch (e) {
       setErr(String(e));
+      setInFlight(null);
     } finally {
       setBusy(false);
     }
@@ -84,33 +86,54 @@ export default function Battery() {
       </header>
 
       <Card title={t('battery.limit_label')}>
-        <div className="flex flex-col gap-1.5">
-          {LIMITS.map(({ key, pctLabel }) => {
-            const active = current === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => apply(key)}
-                disabled={busy}
-                className={
-                  'flex justify-between items-center px-3 py-2.5 rounded-md border text-sm transition disabled:opacity-50 ' +
-                  (active
-                    ? 'bg-accent-bg border-accent text-accent'
-                    : 'bg-bg border-border text-text hover:border-mute')
-                }
-              >
-                <div className="flex flex-col items-start text-left">
-                  <span className="font-mono text-xs">{t(`battery.limit.${key}`)}</span>
-                  <span className="text-[10px] text-mute font-sans mt-0.5">
-                    {t(`battery.limit_desc.${key}`)}
-                  </span>
-                </div>
-                <span className="font-mono text-xs shrink-0 ml-2">{pctLabel}</span>
-              </button>
-            );
-          })}
-        </div>
+        {caps && !caps.chargeSupported ? (
+          <p className="text-xs text-mute font-mono">
+            {t('battery.unsupported', { board: caps.board })}
+          </p>
+        ) : presets.length === 0 ? (
+          <p className="text-xs text-mute font-mono">{t('battery.waiting')}</p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {presets.map((preset) => {
+              const active = current === preset.key;
+              const label = pctLabel(preset);
+              return (
+                <button
+                  key={preset.key}
+                  type="button"
+                  onClick={() => apply(preset)}
+                  disabled={busy}
+                  className={
+                    'flex justify-between items-center px-3 py-2.5 rounded-md border text-sm transition disabled:opacity-50 ' +
+                    (active
+                      ? 'bg-accent-bg border-accent text-accent'
+                      : 'bg-bg border-border text-text hover:border-mute')
+                  }
+                >
+                  <div className="flex flex-col items-start text-left">
+                    <span className="font-mono text-xs">
+                      {t(`battery.preset.${preset.name}`, {
+                        defaultValue: preset.name,
+                      })}
+                    </span>
+                    <span className="text-[10px] text-mute font-sans mt-0.5">
+                      {t(`battery.preset_desc.${preset.name}`, { defaultValue: '' })}
+                    </span>
+                  </div>
+                  {label ? (
+                    <span className="font-mono text-xs shrink-0 ml-2">{label}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* The daemon's own explanation for a not-yet-applied intent. Shown
+            verbatim — it knows the precondition, the GUI doesn't. */}
+        {(note ?? pending) ? (
+          <p className="text-xs text-mute font-mono mt-3">{note ?? pending}</p>
+        ) : null}
         {err ? <p className="text-xs text-warn font-mono mt-3">{err}</p> : null}
       </Card>
     </div>

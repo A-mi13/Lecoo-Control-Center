@@ -1,13 +1,24 @@
 import { create } from 'zustand';
 
+export interface ChargeState {
+  /** Intent key matching one of `Capabilities.chargePresets[].key`. */
+  desired: string;
+  /** What the EC is actually honouring right now. */
+  effective: string;
+  /** Thresholds in force; (0, 0) means no limit. */
+  limitMin: number;
+  limitMax: number;
+  /** Daemon's reason why `desired` isn't in force yet. Display as-is. */
+  pending: string | null;
+}
+
 export interface TelemetrySample {
   cpuTempC: number;
   sysTempC: number;
   cpuFanRpm: number;
   gpuFanRpm: number;
   batteryPercent: number;
-  chargeLimitMin: number;
-  chargeLimitMax: number;
+  charge: ChargeState;
   /** null when Windows couldn't tell us — fall back to "unknown". */
   acConnected: boolean | null;
   timestampMs: number;

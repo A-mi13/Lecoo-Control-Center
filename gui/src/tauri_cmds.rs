@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ipc::{
-    BreathBrightness, BreathConfig, BreathDelay, BreathStep, ChargeLimit, DaemonCommand, FanIndex,
+    BreathBrightness, BreathConfig, BreathDelay, BreathStep, DaemonCommand, FanIndex,
     FanMode, IpcRequest, IpcResponse, KeyboardBacklightLevel, PowerLedMode, PowerProfile,
 };
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::diagnostics;
 use crate::ipc_client::IpcClient;
 use crate::logging::LogControl;
-use crate::state::{AppState, ConnectionStatus, Telemetry};
+use crate::state::{AppState, CapabilitiesView, ConnectionStatus, Telemetry};
 use crate::updates::{self, UpdateCheck};
 
 #[tauri::command]
@@ -114,31 +114,40 @@ pub fn set_fan_mode(fan: FanArg, mode: FanModeArg) -> Result<(), String> {
     })
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum ChargeLimitArg {
-    FullCapacity,
-    HighCapacity,
-    Balanced,
-    MaximumLifespan,
-    DeskMode,
+/// Outcome of a charge-intent apply. `Precondition` is not an error: the daemon
+/// stored the intent and will apply it once the condition is met (e.g. AC
+/// plugged in), so the UI shows the reason rather than a failure.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ApplyOutcome {
+    Applied,
+    Pending { reason: String },
 }
 
-impl From<ChargeLimitArg> for ChargeLimit {
-    fn from(c: ChargeLimitArg) -> Self {
-        match c {
-            ChargeLimitArg::FullCapacity => ChargeLimit::FullCapacity,
-            ChargeLimitArg::HighCapacity => ChargeLimit::HighCapacity,
-            ChargeLimitArg::Balanced => ChargeLimit::Balanced,
-            ChargeLimitArg::MaximumLifespan => ChargeLimit::MaximumLifespan,
-            ChargeLimitArg::DeskMode => ChargeLimit::DeskMode,
-        }
+/// Sets the charge intent by the opaque key the daemon advertised in
+/// `Capabilities.chargePresets[].key`. The GUI never invents an intent — an
+/// unknown key is rejected instead of being mapped to a default.
+#[tauri::command]
+pub fn set_charge_intent(key: String) -> Result<ApplyOutcome, String> {
+    let intent = crate::ipc_client::intent_from_key(&key)
+        .ok_or_else(|| format!("unknown charge intent key: {key}"))?;
+
+    let mut client = IpcClient::connect().map_err(|e| e.to_string())?;
+    let resp: IpcResponse = client
+        .request(&IpcRequest::SetChargeIntent(intent))
+        .map_err(|e| e.to_string())?;
+
+    match resp {
+        IpcResponse::Success => Ok(ApplyOutcome::Applied),
+        IpcResponse::Precondition(reason) => Ok(ApplyOutcome::Pending { reason }),
+        IpcResponse::Error(msg) => Err(msg),
+        other => Err(format!("unexpected response: {other:?}")),
     }
 }
 
 #[tauri::command]
-pub fn set_charge_limit(limit: ChargeLimitArg) -> Result<(), String> {
-    send_one(IpcRequest::SetChargeLimit(limit.into()))
+pub fn get_capabilities(state: State<'_, Arc<AppState>>) -> Option<CapabilitiesView> {
+    state.capabilities.read().clone()
 }
 
 #[derive(Debug, Deserialize)]
