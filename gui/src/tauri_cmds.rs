@@ -320,6 +320,15 @@ pub fn reconnect_now(state: State<'_, Arc<AppState>>) {
     state.reconnect_signal.notify_one();
 }
 
+/// Mirrors the Settings "close to tray" toggle into Rust, where the
+/// window-close handler lives.
+#[tauri::command]
+pub fn set_close_to_tray(enabled: bool, state: State<'_, Arc<AppState>>) {
+    state
+        .close_to_tray
+        .store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Tell the Rust poller whether the main window is visible. Hidden →
 /// `paused = true` and the poller stops issuing IPC requests until the
 /// window is shown again. Cuts background EC traffic to zero while the

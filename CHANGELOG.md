@@ -7,6 +7,76 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
+## [0.3.0-beta] - 2026-08-07
+
+A bug-hunt release. Two review passes over the GUI, the daemon and the IPC
+layer turned up a batch of real defects — several of them silent, where the app
+reported success and the hardware disagreed.
+
+### Fixed
+- **Power profile snapped back to the previous value after every click.** The
+  settings-sync effect listed `busy` in its dependencies, so when `busy` flipped
+  back to false after a successful apply it re-ran against the *stale*
+  `settings` snapshot taken at mount and overwrote the new selection. The
+  hardware had switched; only the UI lied. Now a snapshot is adopted once, and
+  the page re-reads the daemon after applying.
+- **Picking an LED preset from Auto or Static mode did nothing to the ring.**
+  `applyPreset` routed through `commitConfig`, which bails out while the mode is
+  not yet `Animation` — and the following `setMode` only touched local state, so
+  no IPC call was ever made. The UI showed a running animation that wasn't.
+- **Battery LEDs indicated "fully charged" at any charge level.** With charging
+  unrestricted, a FlexiCharger board stores max = 0, so `charge_stop_level`
+  returned 0 and `soc >= stop` was always true. It now reads 0 as 100.
+- **A charge limit awaiting its precondition was silently discarded on sleep or
+  shutdown.** The state-save path overwrote the user's desired intent with
+  whatever the EC currently had, so a limit the daemon had accepted but not yet
+  applied (it replies `Precondition` and stores it) vanished, leaving the
+  post-boot reconcile with nothing to do. The desired intent is now preserved
+  unless the EC agrees with it.
+- **Power profile, fan mode, keyboard backlight and LED mode were never written
+  to disk.** Only the charge setter called `save()`; the rest relied on an
+  incidental save in the connection-reset path, which is skipped whenever its
+  `try_lock` fails. Every setter now persists.
+- **Upgrading from 0.4.x logged `Failed decode state file!`.** The schema check
+  was unreachable: bincode decoded the whole struct before anything could read
+  `state.version`. The version is now read on its own first, so a mismatch is a
+  clean reset. A stale file whose first byte happens to equal the current schema
+  version is rejected too, rather than being pushed to the EC as if it were ours.
+- **Persisted preferences didn't apply until the Settings page was opened.** The
+  poll interval, history window and log level were pushed from inside that page,
+  so a saved 10 s interval reverted to the 3 s default on every launch. They're
+  now applied app-wide at startup.
+- **"Close to tray" had no effect** — the window was always hidden regardless.
+  The toggle is now honoured.
+- **Two unimplemented IPC daemon commands panicked the connection thread**
+  (`todo!()`), leaving the caller waiting for a reply that never came. They
+  return an error now.
+- **Daemon startup could fail over optional telemetry**: a `?` on an EC read
+  used only for the telemetry ping aborted `main`. Unreachable on Windows,
+  possible on Linux via `/dev/port`. Now logged and skipped.
+- **The daemon version in Settings always read "—."** `ConnectionStatus`
+  serialized `daemon_version`, but `rename_all` renames enum *variants*, not
+  fields inside struct variants — that needs `rename_all_fields`.
+- **The battery page's selection bounced back for a few seconds after applying**
+  a preset, because telemetry lags by up to one poll interval. The applied
+  preset now stays selected until telemetry confirms it.
+- `stores/capabilities.ts` declared `duty_max` where Rust sends `dutyMax`.
+  Latent — nothing reads it yet — but it would have read `undefined`.
+
+### Changed
+- "Start minimized" and "Show tray icon" are stored but not wired to anything,
+  so they're now shown disabled and labelled as not implemented instead of
+  looking functional.
+
+### Notes
+- Added the first JS test setup (vitest + jsdom + Testing Library) along with a
+  regression test for the power-profile revert, plus Rust tests covering the
+  state-schema upgrade path and the Rust↔TS serde contracts. Each new test was
+  confirmed to fail against the unfixed code.
+- Known, not fixed: on N155D the LED bypass and the CPU fan policy share EC byte
+  `0x4F` (already tracked in `KNOWN_CONFLICTS` upstream), so those two controls
+  can disturb each other on that board. Needs hardware to verify.
+
 ## [0.2.3-beta] - 2026-08-07
 
 Two fixes on top of `0.2.2-beta`, one of them a regression it introduced.

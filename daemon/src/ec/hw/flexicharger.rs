@@ -113,8 +113,15 @@ pub fn read_charge_limit(ec: &EcDevice) -> Result<(u8, u8)> {
 
 /// SoC at which charging is expected to stop. Never None, so callers such as
 /// the battery LED handler keep working on every board.
+/// The SoC at which charging stops. A FlexiCharger board encodes "no limit" as
+/// max == 0 (see `flexi::apply`, where ChargeIntent::Full writes `full_max`,
+/// which is 0 on N155A), so that has to read back as 100 — otherwise callers
+/// comparing `soc >= stop` conclude "fully charged" at every SoC.
 pub fn charge_stop_level(ec: &EcDevice) -> u8 {
-    read_charge_limit(ec).map(|(_, max)| max).unwrap_or(100)
+    match read_charge_limit(ec) {
+        Ok((_, max)) if max > 0 => max,
+        _ => 100,
+    }
 }
 
 fn is_charging(ec: &EcDevice) -> Option<bool> {

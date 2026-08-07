@@ -115,10 +115,33 @@ export default function LedRing() {
     }
   }
 
-  function applyPreset(name: PresetName) {
+  /// Picking a preset also switches the ring into Animation mode. Going
+  /// through commitConfig() would drop the IPC call, because it bails out
+  /// while `mode` is still Auto/Static — setMode() only updates local state,
+  /// so the EC never heard about it and the UI showed an animation that
+  /// wasn't running.
+  async function applyPreset(name: PresetName) {
     const cfg = PRESETS[name];
-    commitConfig(cfg);
-    if (mode !== 'Animation') setMode('Animation');
+    setConfig(cfg);
+
+    if (mode === 'Animation') {
+      await commitConfig(cfg);
+      return;
+    }
+
+    setBusy(true);
+    setErr(null);
+    const prev = mode;
+    setMode('Animation');
+    try {
+      await invoke('set_led_mode', { mode: { kind: 'animation', config: cfg } });
+    } catch (e) {
+      setErr(String(e));
+      setMode(prev);
+    } finally {
+      setBusy(false);
+      refresh();
+    }
   }
 
   return (

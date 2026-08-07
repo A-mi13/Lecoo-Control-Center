@@ -229,7 +229,8 @@
       "tagline": "Lenovo Legion / Lecoo 开源控制中心。",
       "license": "MIT",
       "github": "在 GitHub 上查看"
-    }
+    },
+    "not_implemented": "尚未实现"
   },
   "connection": {
     "disconnected": "未连接",

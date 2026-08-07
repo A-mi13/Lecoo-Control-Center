@@ -79,16 +79,9 @@ export default function Settings() {
       .catch(() => {});
   }, []);
 
-  // Push the persisted poll interval into the Rust poller. The store
-  // remembers the user's choice across runs; without this push, the
-  // poller would always boot at its default until the user clicks the
-  // segment manually.
-  useEffect(() => {
-    invoke('set_poll_interval', { seconds: pollIntervalSec }).catch((e) =>
-      console.error('initial set_poll_interval failed', e),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // The persisted poll interval, history window and log level are pushed by
+  // useStartupSync() in App.tsx — app-wide, so they apply on launch instead of
+  // only once this page has been opened.
 
   // Sync settings.language with whatever i18next actually resolved to.
   // Without this the UI can render Russian (because the browser detector
@@ -230,10 +223,14 @@ export default function Settings() {
         <Row label={t('settings.field.launch_at_startup')}>
           <Toggle checked={launchAtStartup} onChange={applyAutostart} />
         </Row>
-        <Row label={t('settings.field.start_minimized')}>
+        {/* start-minimized and show-tray-icon are stored but not wired to
+            anything yet, so they are disabled rather than left looking
+            functional. See settings.not_implemented. */}
+        <Row label={t('settings.field.start_minimized')} hint={t('settings.not_implemented')}>
           <Toggle
             checked={startMinimized}
             onChange={(v) => setSetting('startMinimized', v)}
+            disabled
           />
         </Row>
         <Row label={t('settings.field.close_to_tray')}>
@@ -242,10 +239,11 @@ export default function Settings() {
             onChange={(v) => setSetting('closeToTray', v)}
           />
         </Row>
-        <Row label={t('settings.field.show_tray_icon')}>
+        <Row label={t('settings.field.show_tray_icon')} hint={t('settings.not_implemented')}>
           <Toggle
             checked={showTrayIcon}
             onChange={(v) => setSetting('showTrayIcon', v)}
+            disabled
           />
         </Row>
       </Card>
@@ -369,11 +367,23 @@ export default function Settings() {
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  /** Shown under the label, for explaining a disabled control. */
+  hint?: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap py-1.5">
-      <span className="text-[11px] font-mono uppercase tracking-widest text-mute">
-        {label}
+      <span className="flex flex-col">
+        <span className="text-[11px] font-mono uppercase tracking-widest text-mute">
+          {label}
+        </span>
+        {hint ? <span className="text-[10px] text-mute/70 mt-0.5">{hint}</span> : null}
       </span>
       {children}
     </div>

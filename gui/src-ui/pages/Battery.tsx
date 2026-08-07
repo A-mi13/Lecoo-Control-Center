@@ -28,10 +28,16 @@ export default function Battery() {
   const [note, setNote] = useState<string | null>(null);
 
   const presets = caps?.chargePresets ?? [];
-  // The daemon is the source of truth for what's active; fall back to the
-  // in-flight key so the selection doesn't flicker mid-request.
-  const current = busy ? inFlight : (latest?.charge.desired ?? null);
+  const reported = latest?.charge.desired ?? null;
+  // Telemetry lags by up to one poll interval (3–10 s), so dropping `inFlight`
+  // the moment the request returns would show the *old* preset until the next
+  // sample lands. Keep the applied key until telemetry catches up with it.
+  const current = inFlight ?? reported;
   const pending = latest?.charge.pending ?? null;
+
+  useEffect(() => {
+    if (inFlight && reported === inFlight) setInFlight(null);
+  }, [reported, inFlight]);
 
   // Clear a stale precondition note once the daemon reports it resolved.
   useEffect(() => {

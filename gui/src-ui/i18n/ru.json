@@ -229,7 +229,8 @@
       "tagline": "Открытая панель управления для Lenovo Legion / Lecoo.",
       "license": "MIT",
       "github": "Открыть на GitHub"
-    }
+    },
+    "not_implemented": "Пока не реализовано"
   },
   "connection": {
     "disconnected": "Нет связи",

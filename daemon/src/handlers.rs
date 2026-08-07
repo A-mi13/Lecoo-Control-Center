@@ -10,6 +10,55 @@ const STATE_PATH: &str = "C:\\ProgramData\\LecooControl\\daemon_state.bin";
 #[cfg(not(windows))]
 const STATE_PATH: &str = "/var/lib/lecoo-control/daemon_state.bin";
 
+/// Decodes a persisted state blob, falling back to defaults for anything this
+/// build can't use.
+///
+/// The schema version is read on its own first. Decoding the whole struct up
+/// front cannot work across a layout change — it fails on some later field and
+/// never reaches a `state.version` check — which is why upgrading from 0.4.x
+/// logged "Failed decode state file!" rather than resetting cleanly. A version
+/// mismatch (or a blob that decodes to the current version but is truncated or
+/// otherwise malformed) is a reset, not an error: settings are re-derivable and
+/// refusing to start over a stale file would be worse.
+fn decode_state(bytes: &[u8]) -> CurrentSettings {
+    let cfg = bincode::config::standard();
+
+    let version: u16 = match bincode::decode_from_slice(bytes, cfg) {
+        Ok((v, _)) => v,
+        Err(e) => {
+            log::warn!("Cannot read state schema version ({e}); resetting to defaults");
+            return CurrentSettings::default();
+        }
+    };
+
+    if version != ipc::SETINGS_SCHEMA_VER {
+        log::warn!(
+            "State schema {} != {}, resetting to defaults",
+            version,
+            ipc::SETINGS_SCHEMA_VER
+        );
+        return CurrentSettings::default();
+    }
+
+    // The version matching doesn't prove the rest is ours: an older file's
+    // first field can coincidentally encode to the same number.
+    match bincode::decode_from_slice::<CurrentSettings, _>(bytes, cfg) {
+        Ok((state, consumed)) if consumed == bytes.len() => state,
+        Ok((_, consumed)) => {
+            log::warn!(
+                "State file has {} trailing byte(s) — not written by this schema; \
+                 resetting to defaults",
+                bytes.len() - consumed
+            );
+            CurrentSettings::default()
+        }
+        Err(e) => {
+            log::warn!("Failed to decode state file ({e}); resetting to defaults");
+            CurrentSettings::default()
+        }
+    }
+}
+
 pub trait DaemonState: Sized {
     fn load() -> Result<Self>;
     fn load_or_default() -> Self;
@@ -33,17 +82,8 @@ impl DaemonState for CurrentSettings {
         if !std::fs::exists(STATE_PATH).context("Cannot get access to state file")? {
             return Ok(Self::default());
         }
-        let file = std::fs::File::open(STATE_PATH).context("Failed to open state file")?;
-        let mut reader = std::io::BufReader::new(file);
-        let state: Self = bincode::decode_from_std_read(&mut reader, bincode::config::standard())
-            .context("Failed decode state file!")?;
-
-        if state.version != ipc::SETINGS_SCHEMA_VER {
-            log::warn!("State schema {} != {}, resetting to defaults",
-                       state.version, ipc::SETINGS_SCHEMA_VER);
-            return Ok(Self::default());
-        }
-        Ok(state)
+        let bytes = std::fs::read(STATE_PATH).context("Failed to open state file")?;
+        Ok(decode_state(&bytes))
     }
 
     fn load_or_default() -> Self {
@@ -159,7 +199,12 @@ fn process_daemon_command(ec: &EcDevice, command: &DaemonCommand) -> Result<IpcR
         DaemonCommand::GetSettings => Ok(IpcResponse::DaemonResponse(DaemonResponse::Settings(get_state()?.clone()))),
         DaemonCommand::GetTelemetryId => Ok(IpcResponse::DaemonResponse(DaemonResponse::TelemetryId(get_state()?.telemetry_client_id))),
 
-        _ => todo!()
+        // Reachable: any pipe client can send these. A `todo!()` here panicked
+        // the connection thread and left the caller waiting for a reply that
+        // never came.
+        other => Ok(IpcResponse::Error(format!(
+            "Daemon command {other:?} is not implemented"
+        ))),
     }
 }
 
@@ -269,6 +314,7 @@ fn set_keyboard_backlight(ec: &EcDevice, level: &KeyboardBacklightLevel) -> Resu
     ec::apply_keyboard_backlight(ec, level)?;
     let mut state = get_state()?;
     state.keyboard_backlight = *level;
+    let _ = state.save();
     Ok(IpcResponse::Success)
 }
 
@@ -279,6 +325,7 @@ fn set_fan_mode(ec: &EcDevice, fan: &FanIndex, mode: &FanMode) -> Result<IpcResp
         FanIndex::Cpu => state.fan_mode_cpu = *mode,
         FanIndex::Gpu => state.fan_mode_gpu = *mode,
     }
+    let _ = state.save();
     Ok(IpcResponse::Success)
 }
 
@@ -286,6 +333,7 @@ fn set_power_profile(ec: &EcDevice, profile: &PowerProfile) -> Result<IpcRespons
     ec::apply_power_profile(ec, profile)?;
     let mut state = get_state()?;
     state.power_profile = *profile;
+    let _ = state.save();
     Ok(IpcResponse::Success)
 }
 
@@ -293,5 +341,94 @@ fn set_led_mode(ec: &EcDevice, mode: &PowerLedMode) -> Result<IpcResponse> {
     ec::apply_led_mode(ec, mode)?;
     let mut state = get_state()?;
     state.led_mode = *mode;
+    let _ = state.save();
     Ok(IpcResponse::Success)
+}
+
+#[cfg(test)]
+mod state_schema_tests {
+    use super::*;
+    use bincode::Encode;
+    use ipc::{ChargeLimit, KeyboardBacklightLevel, PowerLedMode};
+
+    /// Byte-exact mirror of the pre-v2 `CurrentSettings`: no `version` field,
+    /// old field order, `ChargeLimit` instead of `ChargeIntent`.
+    #[derive(Encode)]
+    struct CurrentSettingsV1 {
+        power_profile: PowerProfile,
+        keyboard_backlight: KeyboardBacklightLevel,
+        fan_mode_cpu: FanMode,
+        fan_mode_gpu: FanMode,
+        charge_limit: ChargeLimit,
+        led_mode: PowerLedMode,
+        telemetry_enabled: bool,
+        telemetry_client_id: u64,
+    }
+
+    fn encode<T: Encode>(v: &T) -> Vec<u8> {
+        bincode::encode_to_vec(v, bincode::config::standard()).unwrap()
+    }
+
+    /// A 0.4.x state file must reset to defaults, not surface a decode error.
+    #[test]
+    fn v1_state_file_resets_to_defaults() {
+        let bytes = encode(&CurrentSettingsV1 {
+            power_profile: PowerProfile::Default,
+            keyboard_backlight: KeyboardBacklightLevel::Medium,
+            fan_mode_cpu: FanMode::Auto,
+            fan_mode_gpu: FanMode::Auto,
+            charge_limit: ChargeLimit::Balanced,
+            led_mode: PowerLedMode::Auto,
+            telemetry_enabled: true,
+            telemetry_client_id: 12725305564705168898,
+        });
+
+        let state = decode_state(&bytes);
+        assert_eq!(state.version, ipc::SETINGS_SCHEMA_VER);
+        assert_eq!(state.power_profile, CurrentSettings::default().power_profile);
+    }
+
+    /// Nastier variant: `PowerProfile::Performance` encodes to 2, which equals
+    /// SETINGS_SCHEMA_VER, so the version gate alone would wave this through.
+    /// It must still be rejected rather than pushed to the EC as if it were ours.
+    #[test]
+    fn v1_file_whose_first_byte_matches_schema_version_is_rejected() {
+        let bytes = encode(&CurrentSettingsV1 {
+            power_profile: PowerProfile::Performance,
+            keyboard_backlight: KeyboardBacklightLevel::Low,
+            fan_mode_cpu: FanMode::Auto,
+            fan_mode_gpu: FanMode::Auto,
+            charge_limit: ChargeLimit::FullCapacity,
+            led_mode: PowerLedMode::Auto,
+            telemetry_enabled: true,
+            telemetry_client_id: 7,
+        });
+        assert_eq!(bytes[0] as u16, ipc::SETINGS_SCHEMA_VER, "precondition");
+
+        let state = decode_state(&bytes);
+        let default = CurrentSettings::default();
+        assert_eq!(state.version, default.version);
+        assert_eq!(state.keyboard_backlight, default.keyboard_backlight);
+        assert_eq!(state.fan_mode_cpu, default.fan_mode_cpu);
+    }
+
+    /// A round trip of the current schema must survive untouched.
+    #[test]
+    fn current_schema_round_trips() {
+        let mut original = CurrentSettings::default();
+        original.power_profile = PowerProfile::Performance;
+        original.fan_mode_cpu = FanMode::Full;
+        original.telemetry_client_id = 424242;
+
+        let state = decode_state(&encode(&original));
+        assert_eq!(state.power_profile, PowerProfile::Performance);
+        assert_eq!(state.fan_mode_cpu, FanMode::Full);
+        assert_eq!(state.telemetry_client_id, 424242);
+    }
+
+    #[test]
+    fn empty_or_truncated_file_resets_to_defaults() {
+        assert_eq!(decode_state(&[]).version, ipc::SETINGS_SCHEMA_VER);
+        assert_eq!(decode_state(&[2]).version, ipc::SETINGS_SCHEMA_VER);
+    }
 }

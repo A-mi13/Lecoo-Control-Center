@@ -78,7 +78,20 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
         if let Ok(mut state) = handlers::get_state() {
             let _ = ec::read_keyboard_backlight(ec).map(|kbd| state.keyboard_backlight = kbd);
             let _ = ec::read_power_profile(ec).map(|profile| state.power_profile = profile);
-            let _ = ec::effective_charge(ec).map(|(intent, _)| state.charge = intent);
+            // Only adopt the EC's charge state when it agrees with what the
+            // user asked for. A desired intent that couldn't be applied yet
+            // (daemon replied Precondition and stored it) must survive sleep
+            // and shutdown, otherwise saving `effective` here silently
+            // discards the request and the post-boot reconcile has nothing
+            // left to apply.
+            if let Ok((effective, _)) = ec::effective_charge(ec) {
+                if ec::charge_availability(ec, &state.charge)
+                    .map(|a| matches!(a, ec::Availability::Ready))
+                    .unwrap_or(false)
+                {
+                    state.charge = effective;
+                }
+            }
             let _ = state.save();
         } else {
             log::error!("Incomplete state save on event");
@@ -201,17 +214,22 @@ fn main() -> Result<()> {
     telemetry::init(daemon_state.telemetry_enabled, daemon_state.telemetry_client_id);
 
     if daemon_state.telemetry_enabled {
-        let (cpu_name, os_name, motherboard) = services::get_system_info();
-
-        let (chip_id1, chip_id2, chip_ver) = ec::read_system_info(&ec)?;
-
-        telemetry::send(ipc::TelemetryData::Startup {
-            firmware: format!("IT{:02X}{:02X}-{:02X}", chip_id1, chip_id2, chip_ver),
-            offset: ec.hram_offset(),
-            cpu: cpu_name,
-            os: os_name,
-            motherboard,
-        });
+        // Telemetry is optional, so a failed EC read must not take the daemon
+        // down with it. On Linux the /dev/port backend can genuinely fail here,
+        // and `?` would have refused to start the service over a stat ping.
+        match ec::read_system_info(&ec) {
+            Ok((chip_id1, chip_id2, chip_ver)) => {
+                let (cpu_name, os_name, motherboard) = services::get_system_info();
+                telemetry::send(ipc::TelemetryData::Startup {
+                    firmware: format!("IT{:02X}{:02X}-{:02X}", chip_id1, chip_id2, chip_ver),
+                    offset: ec.hram_offset(),
+                    cpu: cpu_name,
+                    os: os_name,
+                    motherboard,
+                });
+            }
+            Err(e) => log::warn!("Skipping startup telemetry, EC read failed: {e}"),
+        }
     }
 
     let _ = EC.set(ec);

@@ -229,7 +229,8 @@
       "tagline": "Open-source control surface for Lenovo Legion / Lecoo machines.",
       "license": "MIT",
       "github": "View on GitHub"
-    }
+    },
+    "not_implemented": "Not implemented yet"
   },
   "connection": {
     "disconnected": "Disconnected",

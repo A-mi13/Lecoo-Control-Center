@@ -43,6 +43,7 @@ pub fn run() {
             tauri_cmds::get_autostart,
             tauri_cmds::reconnect_now,
             tauri_cmds::set_poll_paused,
+            tauri_cmds::set_close_to_tray,
             tauri_cmds::set_poll_interval,
             tauri_cmds::check_for_updates,
         ])
@@ -56,6 +57,12 @@ pub fn run() {
                 let st = app_state.clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        // Respect the Settings toggle: with close-to-tray off,
+                        // closing the window means quitting, which is what the
+                        // toggle promises.
+                        if !st.close_to_tray.load(std::sync::atomic::Ordering::Relaxed) {
+                            return;
+                        }
                         let _ = w.hide();
                         api.prevent_close();
                         // Window is gone — stop pestering the EC until the
