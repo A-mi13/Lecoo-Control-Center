@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { Slider } from '@/components/Slider';
 import { useCapabilitiesStore } from '@/stores/capabilities';
+import { useDaemonSettings } from '@/hooks/useDaemonSettings';
 
 type Preset = 'Off' | 'Low' | 'Medium' | 'High';
 
@@ -15,9 +16,14 @@ const PRESET_LEVELS: Record<Preset, number> = {
   High: 255,
 };
 
+function isPreset(v: string): v is Preset {
+  return v === 'Off' || v === 'Low' || v === 'Medium' || v === 'High';
+}
+
 export default function Keyboard() {
   const { t } = useTranslation();
   const caps = useCapabilitiesStore((s) => s.caps);
+  const { settings, refresh } = useDaemonSettings();
 
   // Until capabilities arrive, assume the full control set (pre-discovery
   // behaviour). Once known, hide what the board can't do.
@@ -25,14 +31,32 @@ export default function Keyboard() {
   const hasLevels = caps ? caps.kbdLevels : true;
   const hasCustom = caps ? caps.kbdCustom : true;
 
-  const [preset, setPreset] = useState<Preset | null>('Medium');
-  const [custom, setCustom] = useState<number>(170);
+  const [preset, setPreset] = useState<Preset | null>(null);
+  const [custom, setCustom] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const previewOpacity = custom / 255;
+  // Adopt the daemon's level. A Custom level clears the preset selection and
+  // seeds the slider with the real value.
+  useEffect(() => {
+    if (busy || !settings) return;
+    const level = settings.keyboardBacklight;
+    if (isPreset(level)) {
+      setPreset(level);
+      setCustom(PRESET_LEVELS[level]);
+    } else if (level === 'Custom') {
+      setPreset(null);
+      setCustom(settings.keyboardCustom ?? 0);
+    }
+  }, [settings, busy]);
+
+  const previewOpacity = (custom ?? 0) / 255;
 
   async function applyPreset(p: Preset) {
+    setBusy(true);
     setErr(null);
+    const prevPreset = preset;
+    const prevCustom = custom;
     setPreset(p);
     setCustom(PRESET_LEVELS[p]);
     try {
@@ -41,11 +65,18 @@ export default function Keyboard() {
       });
     } catch (e) {
       setErr(String(e));
+      setPreset(prevPreset);
+      setCustom(prevCustom);
+    } finally {
+      setBusy(false);
+      refresh();
     }
   }
 
   async function commitCustom(value: number) {
+    setBusy(true);
     setErr(null);
+    const prevPreset = preset;
     setPreset(null);
     try {
       await invoke('set_keyboard_backlight', {
@@ -53,6 +84,10 @@ export default function Keyboard() {
       });
     } catch (e) {
       setErr(String(e));
+      setPreset(prevPreset);
+    } finally {
+      setBusy(false);
+      refresh();
     }
   }
 
@@ -82,10 +117,13 @@ export default function Keyboard() {
         <>
           {hasLevels ? (
             <Card title={t('keyboard.preset_label')}>
+              {/* No `?? 'Off'` fallback: that would highlight Off before the
+                  daemon's real level arrives, or while a Custom level is set. */}
               <Segment
                 options={presetOptions}
-                value={preset ?? 'Off'}
+                value={preset}
                 onChange={(v) => applyPreset(v)}
+                disabled={custom == null}
               />
               {err && !hasCustom ? (
                 <p className="text-xs text-warn font-mono mt-3">{err}</p>
@@ -98,7 +136,7 @@ export default function Keyboard() {
               <Slider
                 min={0}
                 max={255}
-                value={custom}
+                value={custom ?? 0}
                 onChange={setCustom}
                 onCommit={commitCustom}
                 unit="/255"

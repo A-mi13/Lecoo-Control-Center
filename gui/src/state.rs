@@ -38,6 +38,75 @@ pub struct ChargeState {
     pub pending: Option<String>,
 }
 
+/// The daemon's persisted settings, flattened for the frontend. Labels match
+/// the string unions the pages already use, so a page can seed its controls
+/// from the real hardware state instead of a hardcoded default.
+#[derive(Clone, Debug, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    /// "Silent" | "Default" | "Performance".
+    pub power_profile: String,
+    /// "Auto" | "Full" | "Turbo" | "Custom".
+    pub fan_mode_cpu: String,
+    pub fan_mode_gpu: String,
+    /// Duty cycle for Custom fan modes; None for the preset modes.
+    pub fan_duty_cpu: Option<u8>,
+    pub fan_duty_gpu: Option<u8>,
+    /// "Off" | "Low" | "Medium" | "High" | "Custom".
+    pub keyboard_backlight: String,
+    /// Raw level when keyboard_backlight is "Custom".
+    pub keyboard_custom: Option<u8>,
+    /// "Auto" | "Static" | "Animation" — named to match the LED page's modes.
+    pub led_mode: String,
+    /// Brightness when led_mode is "Static".
+    pub led_static: Option<u8>,
+    /// Charge intent key, matching `CapabilitiesView::charge_presets[].key`.
+    pub charge: String,
+}
+
+impl From<&ipc::CurrentSettings> for SettingsView {
+    fn from(s: &ipc::CurrentSettings) -> Self {
+        fn fan(mode: &ipc::FanMode) -> (String, Option<u8>) {
+            match mode {
+                ipc::FanMode::Auto => ("Auto".into(), None),
+                ipc::FanMode::Full => ("Full".into(), None),
+                ipc::FanMode::Turbo => ("Turbo".into(), None),
+                ipc::FanMode::Custom(d) => ("Custom".into(), Some(*d)),
+            }
+        }
+
+        let (fan_mode_cpu, fan_duty_cpu) = fan(&s.fan_mode_cpu);
+        let (fan_mode_gpu, fan_duty_gpu) = fan(&s.fan_mode_gpu);
+
+        let (keyboard_backlight, keyboard_custom) = match s.keyboard_backlight {
+            ipc::KeyboardBacklightLevel::Off => ("Off".to_string(), None),
+            ipc::KeyboardBacklightLevel::Low => ("Low".to_string(), None),
+            ipc::KeyboardBacklightLevel::Medium => ("Medium".to_string(), None),
+            ipc::KeyboardBacklightLevel::High => ("High".to_string(), None),
+            ipc::KeyboardBacklightLevel::Custom(v) => ("Custom".to_string(), Some(v)),
+        };
+
+        let (led_mode, led_static) = match s.led_mode {
+            ipc::PowerLedMode::Auto => ("Auto".to_string(), None),
+            ipc::PowerLedMode::Custom(v) => ("Static".to_string(), Some(v)),
+            ipc::PowerLedMode::Animation(_) => ("Animation".to_string(), None),
+        };
+
+        Self {
+            power_profile: s.power_profile.to_string(),
+            fan_mode_cpu,
+            fan_mode_gpu,
+            fan_duty_cpu,
+            fan_duty_gpu,
+            keyboard_backlight,
+            keyboard_custom,
+            led_mode,
+            led_static,
+            charge: crate::ipc_client::intent_key(&s.charge),
+        }
+    }
+}
+
 /// What the connected board actually supports, flattened for the frontend so
 /// the UI can gate controls instead of assuming our own hardware.
 #[derive(Clone, Debug, serde::Serialize, Default)]

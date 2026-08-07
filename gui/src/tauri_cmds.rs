@@ -12,7 +12,7 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::diagnostics;
 use crate::ipc_client::IpcClient;
 use crate::logging::LogControl;
-use crate::state::{AppState, CapabilitiesView, ConnectionStatus, Telemetry};
+use crate::state::{AppState, CapabilitiesView, ConnectionStatus, SettingsView, Telemetry};
 use crate::updates::{self, UpdateCheck};
 
 #[tauri::command]
@@ -291,6 +291,25 @@ pub fn set_led_mode(mode: PowerLedModeArg) -> Result<(), String> {
 #[tauri::command]
 pub fn restore_defaults() -> Result<(), String> {
     send_one(IpcRequest::DaemonCommand(DaemonCommand::RestoreDefaults))
+}
+
+/// The daemon's current settings. Pages read this on mount so a control
+/// reflects what the hardware is actually set to, instead of resetting to a
+/// hardcoded default every time the user navigates away and back.
+#[tauri::command]
+pub fn get_settings() -> Result<SettingsView, String> {
+    let mut client = IpcClient::connect().map_err(|e| e.to_string())?;
+    let resp: IpcResponse = client
+        .request(&IpcRequest::DaemonCommand(DaemonCommand::GetSettings))
+        .map_err(|e| e.to_string())?;
+
+    match resp {
+        IpcResponse::DaemonResponse(ipc::DaemonResponse::Settings(s)) => {
+            Ok(SettingsView::from(&s))
+        }
+        IpcResponse::Error(msg) => Err(msg),
+        other => Err(format!("unexpected response: {other:?}")),
+    }
 }
 
 #[tauri::command]

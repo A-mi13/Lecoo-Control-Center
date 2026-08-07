@@ -7,7 +7,11 @@ interface Option<T extends SegmentValue> {
 
 interface Props<T extends SegmentValue> {
   options: Option<T>[];
-  value: T;
+  /**
+   * null means "not known yet" — nothing is highlighted. Pages use this while
+   * they read the daemon's real state, so no option is falsely shown as active.
+   */
+  value: T | null;
   onChange: (v: T) => void;
   disabled?: boolean;
   size?: 'sm' | 'md';

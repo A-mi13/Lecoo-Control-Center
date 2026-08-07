@@ -32,6 +32,7 @@ pub fn run() {
             tauri_cmds::set_fan_mode,
             tauri_cmds::set_charge_intent,
             tauri_cmds::get_capabilities,
+            tauri_cmds::get_settings,
             tauri_cmds::set_keyboard_backlight,
             tauri_cmds::set_led_mode,
             tauri_cmds::restore_defaults,

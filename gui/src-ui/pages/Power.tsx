@@ -1,21 +1,34 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { useCapabilitiesStore } from '@/stores/capabilities';
+import { useDaemonSettings } from '@/hooks/useDaemonSettings';
 
 type Profile = 'Silent' | 'Default' | 'Performance';
 
 const ALL_PROFILES: Profile[] = ['Silent', 'Default', 'Performance'];
 
+function isProfile(v: string): v is Profile {
+  return (ALL_PROFILES as string[]).includes(v);
+}
+
 export default function Power() {
   const { t } = useTranslation();
   const caps = useCapabilitiesStore((s) => s.caps);
-  const [current, setCurrent] = useState<Profile>('Default');
+  const { settings } = useDaemonSettings();
+  const [current, setCurrent] = useState<Profile | null>(null);
   const [appliedAt, setAppliedAt] = useState<string>('—');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // Adopt the daemon's profile, but never while an apply is in flight —
+  // otherwise a stale read would flick the selection back.
+  useEffect(() => {
+    if (busy || !settings) return;
+    if (isProfile(settings.powerProfile)) setCurrent(settings.powerProfile);
+  }, [settings, busy]);
 
   async function apply(p: Profile) {
     if (busy || p === current) return;
@@ -60,9 +73,16 @@ export default function Power() {
           </p>
         ) : (
           <>
-            <Segment options={options} value={current} onChange={apply} disabled={busy} />
+            <Segment
+              options={options}
+              value={current}
+              onChange={apply}
+              disabled={busy || current == null}
+            />
             <p className="text-sm text-text mt-4">
-              {t(`power.description.${current.toLowerCase()}`)}
+              {current
+                ? t(`power.description.${current.toLowerCase()}`)
+                : t('common.reading_state')}
             </p>
             {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
           </>

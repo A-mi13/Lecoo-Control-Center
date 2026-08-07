@@ -7,13 +7,18 @@ export type PowerProfile = 'Silent' | 'Default' | 'Performance';
 const PROFILES: PowerProfile[] = ['Silent', 'Default', 'Performance'];
 
 interface Props {
-  current: PowerProfile;
+  /** null until the daemon's real profile is known — nothing is highlighted. */
+  current: PowerProfile | null;
   onChange: (p: PowerProfile) => void;
+  /** Profiles the board accepts. Defaults to all three when unknown. */
+  available?: PowerProfile[];
 }
 
-export function ProfileSwitcher({ current, onChange }: Props) {
+export function ProfileSwitcher({ current, onChange, available }: Props) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
+
+  const shown = available && available.length > 0 ? available : PROFILES;
 
   async function apply(p: PowerProfile) {
     if (busy || p === current) return;
@@ -30,7 +35,7 @@ export function ProfileSwitcher({ current, onChange }: Props) {
 
   return (
     <div className="inline-flex gap-0.5 bg-bg-elev border border-border p-0.5 rounded-lg">
-      {PROFILES.map((p) => {
+      {shown.map((p) => {
         const active = current === p;
         const key = `overview.profile.${p.toLowerCase()}`;
         return (
@@ -38,7 +43,7 @@ export function ProfileSwitcher({ current, onChange }: Props) {
             key={p}
             type="button"
             onClick={() => apply(p)}
-            disabled={busy}
+            disabled={busy || current == null}
             className={
               'px-3.5 py-1.5 text-[11px] font-medium rounded-md font-mono tracking-wide uppercase transition ' +
               (active

@@ -7,6 +7,44 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
+## [0.2.2-beta] - 2026-08-07
+
+Every control now shows what the hardware is actually set to.
+
+### Fixed
+- **Controls reset to a hardcoded default when navigating between tabs.** Apply
+  Performance on the Power page, switch tabs and come back, and it read
+  "Default" again — the profile was applied and the daemon had it stored, only
+  the UI was lying. Same for fan modes, keyboard backlight and the LED ring.
+
+  Each page kept its selection in local React state seeded with a literal
+  (`'Default'`, `'Auto'`, `'Medium'`) and never asked the daemon what was in
+  force. Navigating away unmounts the page, so that state was discarded and
+  re-seeded from the literal on return.
+
+  Pages now read the daemon's persisted settings on mount via a new
+  `get_settings` command (backed by the existing `DaemonCommand::GetSettings`),
+  and re-read after a reconnect, since the daemon may have restarted or
+  restored state on resume. Until the first read completes no option is shown
+  as active, rather than falsely highlighting a default.
+
+- **A rejected change left the UI showing a mode that was never applied.** Fan,
+  keyboard and LED handlers updated local state before the IPC call and didn't
+  roll back on failure. They now revert to the previous value and re-read the
+  authoritative state.
+
+- **The Overview page's profile switcher had both bugs** and additionally only
+  logged failures to the console. It now seeds from the daemon and offers only
+  the profiles the board accepts.
+
+### Notes
+- Fan modes the page doesn't offer (`Turbo`, `Custom`) are folded onto `Full`
+  in the display rather than shown as `Auto` — the fans are overridden either
+  way, and claiming `Auto` would be wrong.
+- The LED breath configuration isn't round-tripped over IPC, so for
+  `Animation` mode the mode itself is restored while the builder keeps its
+  local configuration.
+
 ## [0.2.1-beta] - 2026-08-07
 
 Hotfix on top of `0.2.0-beta`, released the same day: fan mode control was

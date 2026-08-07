@@ -5,6 +5,7 @@ import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { Slider } from '@/components/Slider';
 import { useCapabilitiesStore } from '@/stores/capabilities';
+import { useDaemonSettings } from '@/hooks/useDaemonSettings';
 import {
   BRIGHTNESS_OPTIONS,
   BRIGHTNESS_PCT,
@@ -31,6 +32,7 @@ const DEFAULT_CONFIG: BreathConfig = PRESETS.smooth;
 export default function LedRing() {
   const { t } = useTranslation();
   const caps = useCapabilitiesStore((s) => s.caps);
+  const { settings, refresh } = useDaemonSettings();
 
   // Assume the full mode set until the daemon tells us otherwise.
   const hasRing = caps ? caps.ledOnOff || caps.ledBrightness : true;
@@ -46,13 +48,30 @@ export default function LedRing() {
       (o.value === 'Animation' && hasAnimation),
   );
 
-  const [mode, setMode] = useState<Mode>('Auto');
+  const [mode, setMode] = useState<Mode | null>(null);
   const [staticValue, setStaticValue] = useState(128);
   const [config, setConfig] = useState<BreathConfig>(DEFAULT_CONFIG);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  // Seed from the daemon. The breath config isn't round-tripped over IPC, so
+  // an Animation mode keeps the local/default config while the mode itself
+  // reflects reality.
+  useEffect(() => {
+    if (busy || !settings) return;
+    const m = settings.ledMode;
+    if (m === 'Auto' || m === 'Static' || m === 'Animation') {
+      setMode(m);
+      if (m === 'Static' && settings.ledStatic != null) {
+        setStaticValue(settings.ledStatic);
+      }
+    }
+  }, [settings, busy]);
+
   async function applyMode(m: Mode) {
+    setBusy(true);
     setErr(null);
+    const prev = mode;
     setMode(m);
     try {
       if (m === 'Auto') {
@@ -68,6 +87,10 @@ export default function LedRing() {
       }
     } catch (e) {
       setErr(String(e));
+      setMode(prev);
+    } finally {
+      setBusy(false);
+      refresh();
     }
   }
 
@@ -108,7 +131,12 @@ export default function LedRing() {
           <p className="text-xs text-mute font-mono mt-0.5">{t('led.subtitle')}</p>
         </div>
         {hasRing ? (
-          <Segment options={modeOptions} value={mode} onChange={applyMode} />
+          <Segment
+            options={modeOptions}
+            value={mode}
+            onChange={applyMode}
+            disabled={mode == null}
+          />
         ) : null}
       </header>
 

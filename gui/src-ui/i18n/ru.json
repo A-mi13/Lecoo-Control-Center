@@ -245,5 +245,8 @@
   },
   "language": {
     "label": "Язык"
+  },
+  "common": {
+    "reading_state": "Читаем текущее состояние…"
   }
 }

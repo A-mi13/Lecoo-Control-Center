@@ -245,5 +245,8 @@
   },
   "language": {
     "label": "语言"
+  },
+  "common": {
+    "reading_state": "正在读取当前状态…"
   }
 }

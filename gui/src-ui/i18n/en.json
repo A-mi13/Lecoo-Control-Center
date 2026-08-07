@@ -245,5 +245,8 @@
   },
   "language": {
     "label": "Language"
+  },
+  "common": {
+    "reading_state": "Reading current state…"
   }
 }

@@ -1,9 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTelemetryStore } from '@/stores/telemetry';
+import { useCapabilitiesStore } from '@/stores/capabilities';
+import { useDaemonSettings } from '@/hooks/useDaemonSettings';
 import { StatTile } from '@/components/StatTile';
 import { TempChart } from '@/components/TempChart';
 import { ProfileSwitcher, type PowerProfile } from '@/components/ProfileSwitcher';
+
+function isProfile(v: string): v is PowerProfile {
+  return v === 'Silent' || v === 'Default' || v === 'Performance';
+}
 
 type RangeKey = '30s' | '60s' | '5m' | '30m';
 const RANGE_SECONDS: Record<RangeKey, number> = {
@@ -20,8 +26,16 @@ export default function Overview() {
   const { t } = useTranslation();
   const latest = useTelemetryStore((s) => s.latest);
   const history = useTelemetryStore((s) => s.history);
-  const [profile, setProfile] = useState<PowerProfile>('Default');
+  const caps = useCapabilitiesStore((s) => s.caps);
+  const { settings } = useDaemonSettings();
+  const [profile, setProfile] = useState<PowerProfile | null>(null);
   const [range, setRange] = useState<RangeKey>('60s');
+
+  // Reflect the daemon's actual profile rather than assuming Default.
+  useEffect(() => {
+    if (!settings) return;
+    if (isProfile(settings.powerProfile)) setProfile(settings.powerProfile);
+  }, [settings]);
 
   const spark = useMemo(() => history.slice(-SPARK_WINDOW), [history]);
   const cpuSpark = useMemo(() => spark.map((s) => s.cpuTempC), [spark]);
@@ -46,7 +60,11 @@ export default function Overview() {
             {ageSec !== null ? ` · ${t('overview.updated', { secs: ageSec })}` : ''}
           </p>
         </div>
-        <ProfileSwitcher current={profile} onChange={setProfile} />
+        <ProfileSwitcher
+          current={profile}
+          onChange={setProfile}
+          available={caps?.powerProfiles.filter(isProfile)}
+        />
       </header>
 
       {!latest ? (
