@@ -5,7 +5,39 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
-(nothing yet — the next entry will land here.)
+Synced with upstream `0.5.0-beta`, which replaced the single-board hardcoded
+EC layout with declarative board profiles and added capability discovery. The
+GUI now asks the daemon what the hardware can do instead of assuming our own
+machine.
+
+### Added
+- **Capability-driven UI.** The GUI fetches `GetCapabilities` once per daemon
+  connection and gates controls on the result: fan columns follow the fans the
+  board actually reports, power profiles are filtered to the ones it accepts,
+  and the keyboard-backlight and LED-ring sections hide what the board can't
+  drive. When capabilities are unavailable (no daemon yet) everything stays
+  visible, so a transient disconnect doesn't blank the UI.
+- **Charge presets come from the daemon.** The Battery page renders exactly
+  the presets the daemon resolved for the detected board rather than a
+  hardcoded list of five, so a board with a different charge backend (e.g.
+  firmware-owned thresholds, or hold-charge) gets the right options.
+
+### Changed
+- Charge control moved from the legacy `SetChargeLimit` to `SetChargeIntent`
+  and `GetChargeStatus`. An intent the daemon can't apply *yet* is reported as
+  pending with the daemon's own reason shown verbatim, instead of surfacing as
+  a generic error.
+- The Power page no longer shows a hardcoded `0x01`/`0x02`/`0x03` "EC value":
+  that mapping now lives in per-board profiles inside the daemon, so the GUI
+  can't state it without guessing. It reports the detected board instead.
+
+### Notes
+- `FanMode::Turbo`, new upstream, is intentionally **not** exposed in the GUI:
+  it runs without thermal safety and has not been validated on this hardware.
+- Both fork-specific daemon patches survive the merge — the boot-time EC probe
+  retry (now wrapping upstream's `probe_chip`) and the EC I/O lock watchdog.
+  Our hardcoded HRAM base scan was dropped in favour of upstream's
+  `detect_hram()`, which takes candidates from the board profile.
 
 ## [0.1.6-beta] - 2026-06-12
 

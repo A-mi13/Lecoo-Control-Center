@@ -28,7 +28,7 @@ This fork adds and changes the following:
 - **In-app diagnostics for bug reports** — Settings → Diagnostics → Copy diagnostics packages the GUI version, OS info, last daemon error, and a tail of the rotating log into a markdown block that can be pasted straight into a GitHub issue. Verbose logging can be toggled from the same screen.
 - **Daemon improvements (this fork)** — resume-from-sleep state restore, a Windows 11 25H2 service-start fix (the boot-time race between the daemon service and the `inpoutx64` kernel driver is now ridden out with a retry loop, and the MSI configures the service to auto-restart on failure), and an EC I/O lock-contention guard. Server-side fan curve evaluation is intentionally **not** part of this fork — it belongs in the upstream daemon (see *Known limitations*). All progress is tracked in [CHANGELOG.md](CHANGELOG.md).
 
-Everything else — EC HRAM probing, PWM control, FlexiCharger thresholds, LED ring animations, the IPC protocol on the wire — comes straight from upstream.
+Everything else — EC HRAM probing, PWM control, FlexiCharger thresholds, LED ring animations, board profiles and capability discovery, the IPC protocol on the wire — comes straight from upstream. This fork currently tracks upstream **0.5.0-beta**.
 
 ### Linux support
 
@@ -63,7 +63,8 @@ The GUI is in **beta**. The full feature set (shell, telemetry, dashboard, EC fa
 - ✨ **Live telemetry** — CPU and system temperatures, CPU and GPU fan RPM, refreshed once a second over the daemon's IPC channel. Bounded history (up to 30 minutes) feeds a temperature chart with 30 s / 60 s / 5 m / 30 m range pills and four stat tiles with inline sparklines.
 - 🌡️ **Fan modes** — Auto (the EC's built-in thermal table, respects the active power profile) and Full (override both fans to 100%). Custom curves are intentionally not exposed by the GUI; see *Known limitations* below.
 - ⚡ **Power profiles** — one-click Silent / Default / Performance switching from the dashboard, the Power page, and the system tray. The active profile rides the tray icon's submenu.
-- 🔋 **Battery limits (FlexiCharger)** — Full / High / Balanced / Maximum Lifespan / Desk Mode, with each option labelled by its real percentage range and a one-line rationale.
+- 🔋 **Battery limits (FlexiCharger)** — the charge presets the daemon reports for the detected board (on the N155A family: Full / High / Balanced / Maximum Lifespan / Desk Mode), each labelled by its real percentage range and a one-line rationale. Boards with a different charge backend get their own options instead of a hardcoded list.
+- 🧩 **Capability-aware controls** — the GUI asks the daemon what the board supports (`GetCapabilities`) and hides what it can't drive, so fan, power-profile, keyboard-backlight and LED-ring controls reflect the actual hardware rather than assuming a Lecoo Pro 14.
 - ⌨️ **Keyboard backlight** — Off / Low / Medium / High presets and a 0–255 custom slider. A 3-row mini-keyboard preview lights up in real time so you can see the level before committing.
 - 💡 **Rear LED ring** — Auto (let the EC drive it), Static (slider 0–255 with a glowing preview ring), or Animation: a full breathing-config builder (max brightness, step up/down, hold at max/min) with eleven named presets (smooth, sleep, alert, zen, ping, energetic, warning, vacuum, panic, sonar, toxic) — each preset has its own thumbnail breath-curve.
 - 🎨 **Themes** — light, dark, and auto (follows `prefers-color-scheme`). Theme tokens live in CSS variables so the chart, sparklines, and LED ring all stay theme-consistent.

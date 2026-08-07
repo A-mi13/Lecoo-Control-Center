@@ -28,7 +28,7 @@
 - **应用内诊断,便于报告 Bug** —— Settings → Diagnostics → Copy diagnostics 会把 GUI 版本、操作系统信息、最近的守护进程错误和当前日志尾部打包为 markdown,直接粘贴到 GitHub issue 即可。Verbose logging 也在同一界面开关。
 - **守护进程改进(本分叉)** —— 休眠唤醒后的状态恢复、Windows 11 25H2 自启动修复(守护进程服务与 `inpoutx64` 内核驱动在开机时的竞争现在通过重试循环来化解,MSI 也将服务配置为失败后自动重启)、EC I/O 锁竞争保护。**服务端风扇曲线**有意不放在本分叉,它属于上游守护进程(见*已知限制*)。进度记录在 [CHANGELOG.md](CHANGELOG.md)。
 
-其余部分 —— EC HRAM 探测、PWM 控制、FlexiCharger 阈值、LED 环动画、IPC 线协议 —— 全部沿用上游。
+其余部分 —— EC HRAM 探测、PWM 控制、FlexiCharger 阈值、LED 环动画、主板配置与能力探测、IPC 线协议 —— 全部沿用上游。本分叉当前跟踪上游 **0.5.0-beta**。
 
 ### Linux 支持
 
@@ -63,7 +63,8 @@ GUI 处于 **Beta** 阶段。全部七个功能阶段(shell、遥测、仪表盘
 - ✨ **实时遥测** —— CPU 与系统温度,CPU/GPU 风扇 RPM,通过 IPC 每秒刷新。最长 30 分钟的历史驱动温度图(30 秒 / 60 秒 / 5 分 / 30 分时间窗)与四个带 sparkline 的统计磁贴。
 - 🌡️ **风扇模式** —— 自动(EC 内置温控表,跟随激活的电源配置)与全速(两个风扇 100%)。GUI 有意不提供自定义曲线,见下方*已知限制*。
 - ⚡ **电源配置** —— 仪表盘、Power 页面与系统托盘均可一键切换 Silent / Default / Performance。
-- 🔋 **电池充电限制(FlexiCharger)** —— Full / High / Balanced / Maximum Lifespan / Desk Mode,每项标注真实百分比范围与简短说明。
+- 🔋 **电池充电限制(FlexiCharger)** —— 由守护进程针对检测到的主板返回的预设(N155A 系列为 Full / High / Balanced / Maximum Lifespan / Desk Mode),每项标注真实百分比范围与简短说明。采用其他充电后端的主板会获得各自的选项,而非硬编码列表。
+- 🧩 **按硬件能力显示控件** —— GUI 通过 `GetCapabilities` 询问守护进程主板支持哪些功能,并隐藏无法控制的部分:风扇、电源配置、键盘背光与 LED 环均反映真实硬件,而不是假定为 Lecoo Pro 14。
 - ⌨️ **键盘背光** —— Off / Low / Medium / High 预设以及 0–255 的自定义滑块。三排键盘预览实时跟随,所见即所得。
 - 💡 **后部 LED 环** —— Auto(交给 EC)、Static(0–255 滑块 + 发光环预览)或 Animation:完整呼吸构造器(最大亮度、上升/下降步长、最大/最小处停留)与十一个命名预设(smooth、sleep、alert、zen、ping、energetic、warning、vacuum、panic、sonar、toxic),每个预设带缩略呼吸曲线。
 - 🎨 **主题** —— 浅色、深色、自动(跟随 `prefers-color-scheme`)。色彩通过 CSS 变量,图表、sparkline 与 LED 预览始终与主题一致。
