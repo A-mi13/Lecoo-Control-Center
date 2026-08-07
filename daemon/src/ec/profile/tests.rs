@@ -47,6 +47,29 @@ fn topology_is_consistent() {
     }
 }
 
+/// Regression guard: the fan duty address was once written as
+/// `Addr::Ram(FanIndex::Cpu as u16)`, which worked only while the enum carried
+/// the HRAM offset as its discriminant (Cpu = 0x4B). Once those were dropped
+/// the cast silently became 0, so the daemon wrote duty into RAM 0x00/0x01 —
+/// the policy write still succeeded, so fan mode "applied" without ever
+/// changing RPM. Real HRAM offsets on these boards live well above 0x10.
+#[test]
+fn fan_duty_addresses_are_real_hram_offsets() {
+    for p in PROFILES {
+        for f in p.fans {
+            let off = match f.duty {
+                Addr::Ram(o) => o,
+                other => panic!("{}: fan {:?} duty must be RAM, got {:?}", p.id, f.index, other),
+            };
+            assert!(
+                off > 0x10,
+                "{}: fan {:?} duty offset {:#04X} looks like an enum cast, not an HRAM address",
+                p.id, f.index, off
+            );
+        }
+    }
+}
+
 #[test]
 fn no_undocumented_address_collisions() {
     for p in PROFILES {

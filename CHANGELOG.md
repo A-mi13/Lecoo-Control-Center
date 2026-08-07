@@ -7,6 +7,34 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
+## [0.2.1-beta] - 2026-08-07
+
+Hotfix on top of `0.2.0-beta`, released the same day: fan mode control was
+silently broken in that build. **If you installed `0.2.0-beta`, upgrade.**
+
+### Fixed
+- **Fan mode had no effect on the actual fans.** Switching to Full (or Custom)
+  reported success, and the daemon persisted the new mode, but the fans kept
+  running at their Auto speed.
+
+  The EC duty address for each fan used to be carried as the `FanIndex` enum
+  discriminant (`Cpu = 0x4B`, `Gpu = 0x4D`). Upstream `0.5.0-beta` dropped
+  those discriminants while the board profile still derived the address with
+  `Addr::Ram(FanIndex::Cpu as u16)` — which then evaluates to `0` and `1`. So
+  the daemon wrote the duty cycle into HRAM `0x00`/`0x01` instead of
+  `0x4B`/`0x4D`. The thermal-policy write (`0x4F`/`0x4E`) still landed
+  correctly, which is why the call succeeded and no error ever surfaced: the
+  fans were switched to manual control and then handed a duty value that went
+  nowhere.
+
+  Fixed by pinning the literal HRAM offsets in the N155A profile. Added a
+  regression test (`fan_duty_addresses_are_real_hram_offsets`) that rejects a
+  duty address low enough to be an enum cast rather than a real offset;
+  verified it fails against the old code and passes against the fix.
+
+  This is an upstream defect, not a fork-only one — it affects any client of
+  the upstream `0.5.0-beta` daemon on a board with fan control.
+
 ## [0.2.0-beta] - 2026-08-07
 
 Synced with upstream `0.5.0-beta`, which replaced the single-board hardcoded

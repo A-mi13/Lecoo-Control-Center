@@ -12,7 +12,10 @@ const N155A_FANS: &[FanSpec] = &[
         index: FanIndex::Cpu,
         rpm_msb: Addr::Ram(0x76),
         rpm_lsb: Addr::Ram(0x77),
-        duty: Addr::Ram(FanIndex::Cpu as u16),
+        // Literal HRAM offset, NOT `FanIndex::Cpu as u16`: the enum used to
+        // carry the address as its discriminant (Cpu = 0x4B), but the
+        // discriminants were dropped upstream, so casting now yields 0.
+        duty: Addr::Ram(0x4B),
         policy: Addr::Ram(0x4F),
         policy_auto: 0x00,
         policy_manual: 0x40,
@@ -23,7 +26,8 @@ const N155A_FANS: &[FanSpec] = &[
         index: FanIndex::Gpu,
         rpm_msb: Addr::Ram(0x79),
         rpm_lsb: Addr::Ram(0x7A),
-        duty: Addr::Ram(FanIndex::Gpu as u16),
+        // Was `FanIndex::Gpu as u16` (formerly 0x4D). See the CPU fan above.
+        duty: Addr::Ram(0x4D),
         policy: Addr::Ram(0x4E),
         policy_auto: 0x00,
         policy_manual: 0x40,
