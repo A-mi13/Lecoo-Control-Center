@@ -368,9 +368,25 @@ plumbing needed for sensible bug reports.
 
 ## Upstream baseline
 
-Based on `LaVashikk/Lecoo-Control-Center` at version 0.4.0. Upstream changelog preserved below.
+Based on `LaVashikk/Lecoo-Control-Center` at version 0.5.0-beta. Upstream changelog preserved below.
 
 ---
+
+## [0.5.0-beta] - upstream
+
+### Added
+- Board-profile system (`daemon/src/ec/profile/`): per-board declarative specs for fans, sensors, PWM and charge thresholds, with DMI-based auto-detection, plus a `GetCapabilities` IPC request so clients can discover what the hardware actually supports.
+- `ChargeIntent` / `ChargeStatus` charge API (`Full` / `Preserve` / `Freeze`), replacing the fixed `ChargeLimit` preset list. Presets are now resolved by the daemon per board.
+- `FanMode::Turbo` (unsafe, no thermal safety) alongside `Auto` / `Full`.
+- `Unsupported` and `Precondition` IPC responses for unsupported boards and unmet preconditions.
+- Keyboard backlight support for the Lecoo N161A (IT5570-02) chassis.
+- Dynamic CLI argument parsing and localisation (`cli/locales/`, `cn.yml` renamed to `zh-CN.yml`).
+- Unit tests for board settings; systemd auto-detection with terminal-logger fallback.
+
+## [0.4.1] - 2026-07-15
+
+### Added
+- Added keyboard backlight support for the Lecoo N161A (IT5570-02) chassis. Note: battery charge limits and fan control for N161A are not yet supported.
 
 ## [0.4.0] - 2026-05-06
 

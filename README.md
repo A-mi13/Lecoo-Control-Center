@@ -73,6 +73,21 @@ The GUI is in **beta**. The full feature set (shell, telemetry, dashboard, EC fa
 
 For the lower-level CLI (`lecoo-ctrl ...`) commands — temperature reads, manual PWM, telemetry opt-out — see the [upstream README](https://github.com/LaVashikk/Lecoo-Control-Center). The CLI is preserved unchanged in this fork.
 
+## Supported Hardware
+
+This software is primarily developed and tested on the Lecoo Pro 14 (Lecoo N155). Support for different revisions is tracked below:
+
+| Model | Motherboard Revision | EC Chip | Status |
+| :--- | :--- | :--- | :--- |
+| Lecoo Pro 14 Amd (H255) | N155A | IT5571-07 | Confirmed Working |
+| Lecoo Pro 14 Intel (Core Ultra 5) | N155D | IT5570-02 | Working |
+| Lecoo Pro 14 Intel (i5-13420H) | N155C | IT5570? | Probably Working |
+| Lecoo Pro 16 / N161A | N161A | IT5570-02 | Keyboard Backlight Only |
+
+**Note:** This software might theoretically work on other Emdoor-based laptops utilizing the ITE IT5570 or IT8987 Embedded Controllers, as the daemon includes basic HRAM offset auto-detection.
+
+If you successfully run this on an unlisted hardware revision or a different Emdoor chassis, please open an issue or contact me to update the compatibility list!
+
 ## Installation
 
 The recommended way to install is via the MSI:

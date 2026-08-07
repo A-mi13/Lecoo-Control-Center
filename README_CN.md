@@ -73,6 +73,21 @@ GUI 处于 **Beta** 阶段。全部七个功能阶段(shell、遥测、仪表盘
 
 底层 CLI(`lecoo-ctrl ...`)命令 —— 见 [上游 README](https://github.com/LaVashikk/Lecoo-Control-Center)。CLI 在此分叉保留未改。
 
+## 支持的硬件
+
+本软件主要在Lecoo Pro 14（Lecoo N155）上开发和测试。不同版本的支持情况如下：
+
+| 型号 | 主板版本 | EC芯片 | 状态 |
+| :--- | :--- | :--- | :--- |
+| Lecoo Pro 14 Amd (H255) | N155A | IT5571-07 | 确认支持 |
+| Lecoo Pro 14 Intel (Core Ultra 5) | N155D | IT5570-02 | 支持除了电源LED控制以外的其他功能 |
+| Lecoo Pro 14 Intel (i5-13420H) | N155C | IT5570? | 可能支持 |
+| Lecoo Pro 16 / N161A | N161A | IT5570-02 | 仅支持键盘背光 |
+
+**注意：** 本软件理论上可能适用于其他使用ITE IT5570或IT8987嵌入式控制器的基于Emdoor的笔记本电脑，因为守护进程包含基本的HRAM偏移自动检测功能。
+
+如果您成功在未列出的硬件版本或不同的Emdoor底盘上运行此软件，请打开一个issue或联系我以更新兼容性列表！
+
 ## 安装
 
 推荐路径是 MSI:
