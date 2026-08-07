@@ -206,8 +206,11 @@ impl From<&ipc::Capabilities> for CapabilitiesView {
     }
 }
 
+// `rename_all` renames the variants; fields inside a struct variant need
+// `rename_all_fields`, otherwise `daemon_version` reaches the frontend in
+// snake_case while Titlebar/Settings/DaemonOverlay all read `daemonVersion`.
 #[derive(Clone, Debug, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ConnectionStatus {
     Disconnected,
     Connecting,
@@ -254,5 +257,43 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Titlebar.tsx, Settings.tsx and DaemonOverlay.tsx all type the connected
+    /// status as `{ kind: 'connected'; daemonVersion: [number, number] }`.
+    /// `#[serde(rename_all = "camelCase")]` on an enum renames the *variants*,
+    /// not the fields inside struct variants — that needs `rename_all_fields`.
+    #[test]
+    fn connection_status_field_matches_frontend_contract() {
+        let s = ConnectionStatus::Connected {
+            daemon_version: (0, 5),
+        };
+        let json = serde_json::to_value(&s).expect("serialize");
+        assert!(
+            json.get("daemonVersion").is_some(),
+            "frontend reads status.daemonVersion, but Rust serialized: {json}"
+        );
+    }
+
+    /// FanCapView is serialized with rename_all = "camelCase" like every other
+    /// view type, so the field crosses the boundary as `dutyMax`.
+    /// stores/capabilities.ts must declare it that way (it used to say
+    /// `duty_max`, which silently read as undefined).
+    #[test]
+    fn fan_cap_field_matches_frontend_contract() {
+        let f = FanCapView {
+            index: "cpu".into(),
+            duty_max: 220,
+        };
+        let json = serde_json::to_value(&f).expect("serialize");
+        assert!(
+            json.get("dutyMax").is_some(),
+            "frontend reads fans[].dutyMax, but Rust serialized: {json}"
+        );
     }
 }

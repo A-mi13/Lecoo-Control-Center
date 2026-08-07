@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
@@ -17,16 +17,23 @@ function isProfile(v: string): v is Profile {
 export default function Power() {
   const { t } = useTranslation();
   const caps = useCapabilitiesStore((s) => s.caps);
-  const { settings } = useDaemonSettings();
+  const { settings, refresh } = useDaemonSettings();
   const [current, setCurrent] = useState<Profile | null>(null);
   const [appliedAt, setAppliedAt] = useState<string>('—');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const adopted = useRef<typeof settings>(null);
 
-  // Adopt the daemon's profile, but never while an apply is in flight —
-  // otherwise a stale read would flick the selection back.
+  // Adopt the daemon's profile, but only when a *new* snapshot arrives. The
+  // effect also re-runs when `busy` flips back to false; without the ref
+  // guard it would re-adopt the snapshot fetched before the apply and snap
+  // the selection back to the old profile. A snapshot that lands mid-apply
+  // is skipped too (it may predate the apply) — the refresh() issued after
+  // the apply brings the authoritative state.
   useEffect(() => {
-    if (busy || !settings) return;
+    if (!settings || settings === adopted.current) return;
+    adopted.current = settings;
+    if (busy) return;
     if (isProfile(settings.powerProfile)) setCurrent(settings.powerProfile);
   }, [settings, busy]);
 
@@ -42,6 +49,10 @@ export default function Power() {
       setErr(String(e));
     } finally {
       setBusy(false);
+      // Re-read the authoritative state either way (same pattern as Fans):
+      // the daemon updates its in-memory settings before replying, so this
+      // fetch reflects the apply and re-converges the hook's cache.
+      refresh();
     }
   }
 

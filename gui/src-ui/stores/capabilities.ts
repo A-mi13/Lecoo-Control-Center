@@ -3,7 +3,8 @@ import { create } from 'zustand';
 export interface FanCap {
   /** "cpu" or "gpu". */
   index: string;
-  duty_max: number;
+  /** Max safe PWM duty. camelCase: FanCapView is serialized with rename_all. */
+  dutyMax: number;
 }
 
 export interface ChargePreset {
