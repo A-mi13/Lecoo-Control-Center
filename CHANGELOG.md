@@ -5,10 +5,20 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+(nothing yet — the next entry will land here.)
+
+## [0.2.0-beta] - 2026-08-07
+
 Synced with upstream `0.5.0-beta`, which replaced the single-board hardcoded
 EC layout with declarative board profiles and added capability discovery. The
 GUI now asks the daemon what the hardware can do instead of assuming our own
 machine.
+
+> **Upgrade note — install the GUI and the daemon together.** The IPC protocol
+> version moved to `0.5.x`, and the handshake rejects a client whose major or
+> minor version doesn't match the daemon's. A `0.1.x` GUI will refuse to
+> connect to this daemon and vice versa, so run the new MSI (it installs both)
+> rather than updating only one side.
 
 ### Added
 - **Capability-driven UI.** The GUI fetches `GetCapabilities` once per daemon

@@ -101,10 +101,15 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
           if [ -f CHANGELOG.md ]; then
-            awk -v ver="$version" '
-              /^## \[/ {
+            # Match the heading by exact string, not by regex: a version like
+            # "0.2.0-beta" interpolated into "\[...\]" collapses into a
+            # character class (the backslashes don't survive), which happily
+            # matches "## [Unreleased]" and ships the wrong notes.
+            awk -v want="## [$version]" '
+              index($0, "## [") == 1 {
                 if (capture) exit
-                if ($0 ~ "\\[" ver "\\]") capture=1; next
+                if (index($0, want) == 1) capture = 1
+                next
               }
               capture { print }
             ' CHANGELOG.md > release_notes.md
