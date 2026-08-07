@@ -243,8 +243,11 @@ impl From<BreathDelayArg> for BreathDelay {
     }
 }
 
+// No `rename_all`: the frontend's BreathConfig (src-ui/pages/led/presets.ts)
+// mirrors the Rust field names in snake_case, and the preset table is written
+// that way too. Renaming to camelCase here made every animation apply fail with
+// "missing field `maxBrightness`".
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct BreathConfigArg {
     pub max_brightness: BreathBrightnessArg,
     pub step_up: BreathStepArg,
@@ -417,3 +420,81 @@ fn open_in_explorer(path: &std::path::Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frontend sends these exact payloads (see src-ui/pages/led/presets.ts
+    /// and the `kind` tags in the pages). Deserializing them here catches
+    /// field/variant naming drift between the two sides, which otherwise only
+    /// shows up as a runtime "invalid args" error in the app.
+    #[test]
+    fn led_animation_payload_from_frontend_deserializes() {
+        let json = r#"{
+            "kind": "animation",
+            "config": {
+                "max_brightness": "Max75Percent",
+                "step_up": "Medium",
+                "step_down": "Medium",
+                "delay_at_max": "Ms250",
+                "delay_at_min": "Ms250"
+            }
+        }"#;
+        let arg: PowerLedModeArg = serde_json::from_str(json).expect("animation payload");
+        assert!(matches!(arg, PowerLedModeArg::Animation { .. }));
+    }
+
+    /// `Sec0_5` is the one variant whose name a rename_all rule would mangle.
+    #[test]
+    fn led_half_second_delay_variant_deserializes() {
+        let json = r#"{
+            "kind": "animation",
+            "config": {
+                "max_brightness": "Max25Percent",
+                "step_up": "Slow",
+                "step_down": "Slow",
+                "delay_at_max": "Sec0_5",
+                "delay_at_min": "Sec0_5"
+            }
+        }"#;
+        let arg: PowerLedModeArg = serde_json::from_str(json).expect("Sec0_5 payload");
+        assert!(matches!(arg, PowerLedModeArg::Animation { .. }));
+    }
+
+    #[test]
+    fn led_auto_and_static_payloads_deserialize() {
+        let auto: PowerLedModeArg =
+            serde_json::from_str(r#"{"kind":"auto"}"#).expect("auto payload");
+        assert!(matches!(auto, PowerLedModeArg::Auto));
+
+        let stat: PowerLedModeArg =
+            serde_json::from_str(r#"{"kind":"custom","value":128}"#).expect("custom payload");
+        assert!(matches!(stat, PowerLedModeArg::Custom { value: 128 }));
+    }
+
+    #[test]
+    fn fan_and_keyboard_payloads_from_frontend_deserialize() {
+        let full: FanModeArg = serde_json::from_str(r#"{"kind":"full"}"#).expect("fan full");
+        assert!(matches!(full, FanModeArg::Full));
+
+        let auto: FanModeArg = serde_json::from_str(r#"{"kind":"auto"}"#).expect("fan auto");
+        assert!(matches!(auto, FanModeArg::Auto));
+
+        let kbd: KeyboardBacklightArg =
+            serde_json::from_str(r#"{"kind":"medium"}"#).expect("kbd preset");
+        assert!(matches!(kbd, KeyboardBacklightArg::Medium));
+
+        let kbd_custom: KeyboardBacklightArg =
+            serde_json::from_str(r#"{"kind":"custom","value":200}"#).expect("kbd custom");
+        assert!(matches!(kbd_custom, KeyboardBacklightArg::Custom { value: 200 }));
+    }
+
+    /// Power profile is passed as a bare string, not a tagged object.
+    #[test]
+    fn power_profile_payload_deserializes() {
+        let p: PowerProfileArg =
+            serde_json::from_str(r#""Performance""#).expect("profile payload");
+        assert!(matches!(p, PowerProfileArg::Performance));
+    }
+}

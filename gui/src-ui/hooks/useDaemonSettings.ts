@@ -40,12 +40,32 @@ export function useDaemonSettings(): {
   }, []);
 
   useEffect(() => {
-    refresh();
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    // The daemon may not be reachable on the first tick (service still coming
+    // up, or the poller hasn't connected yet). Retry a few times so the state
+    // doesn't stay unknown until the user happens to trigger a reconnect.
+    let attempt = 0;
+    const seed = () => {
+      invoke<DaemonSettings>('get_settings')
+        .then((s) => {
+          if (!cancelled) setSettings(s);
+        })
+        .catch(() => {
+          if (cancelled || attempt >= 5) return;
+          attempt += 1;
+          timer = setTimeout(seed, 1000);
+        });
+    };
+    seed();
 
     // Re-read after a reconnect: the daemon may have restarted, or restored
     // state on resume, so what we cached could be stale.
     const unlisten = listen('connection-status', () => refresh());
     return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
       unlisten.then((fn) => fn()).catch(() => {});
     };
   }, [refresh]);

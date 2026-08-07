@@ -7,6 +7,38 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
+## [0.2.3-beta] - 2026-08-07
+
+Two fixes on top of `0.2.2-beta`, one of them a regression it introduced.
+
+### Fixed
+- **LED ring animations failed with `missing field maxBrightness`.**
+  `BreathConfigArg` carried `#[serde(rename_all = "camelCase")]`, so it expected
+  `maxBrightness` while the frontend's `BreathConfig` (and the whole preset
+  table in `src-ui/pages/led/presets.ts`) uses snake_case. Any attempt to apply
+  an animation was rejected before reaching the daemon.
+
+  This mismatch predates `0.2.2-beta` — it was present as far back as
+  `0.1.6-beta` — but it only surfaced now, because restoring `Animation` mode
+  from the daemon's settings applies the configuration on page load rather than
+  waiting for a click.
+
+  Added deserialization tests covering the exact payloads the frontend sends
+  for LED (auto / static / animation, including the `Sec0_5` delay variant),
+  fan modes, keyboard levels and power profiles, so naming drift between the
+  two sides fails in CI instead of at runtime.
+
+- **Controls could stay permanently disabled (regression in `0.2.2-beta`).**
+  Gating a control on "the daemon's state isn't known yet" meant that if the
+  first `get_settings` call lost the race with the daemon becoming reachable,
+  nothing retried it and the control stayed dead — most visibly the power
+  profile switcher on the Overview page.
+
+  Controls are now only disabled while an apply is genuinely in flight; an
+  unknown state shows as "no option highlighted" instead of a dead control.
+  `useDaemonSettings` also retries the initial read (up to 5 times, 1 s apart)
+  rather than relying solely on a reconnect event.
+
 ## [0.2.2-beta] - 2026-08-07
 
 Every control now shows what the hardware is actually set to.

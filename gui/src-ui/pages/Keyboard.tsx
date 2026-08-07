@@ -123,7 +123,7 @@ export default function Keyboard() {
                 options={presetOptions}
                 value={preset}
                 onChange={(v) => applyPreset(v)}
-                disabled={custom == null}
+                disabled={busy}
               />
               {err && !hasCustom ? (
                 <p className="text-xs text-warn font-mono mt-3">{err}</p>

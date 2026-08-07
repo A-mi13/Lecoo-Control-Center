@@ -135,7 +135,7 @@ export default function LedRing() {
             options={modeOptions}
             value={mode}
             onChange={applyMode}
-            disabled={mode == null}
+            disabled={busy}
           />
         ) : null}
       </header>

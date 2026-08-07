@@ -172,7 +172,6 @@ function FanColumn({ name, temp, rpm, tempLabel, mode, onMode, err, t }: ColumnP
         value={mode}
         onChange={onMode}
         size="sm"
-        disabled={mode == null}
       />
       <p className="text-xs text-text mt-3">
         {mode

@@ -77,7 +77,7 @@ export default function Power() {
               options={options}
               value={current}
               onChange={apply}
-              disabled={busy || current == null}
+              disabled={busy}
             />
             <p className="text-sm text-text mt-4">
               {current

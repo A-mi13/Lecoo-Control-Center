@@ -42,8 +42,12 @@ export function ProfileSwitcher({ current, onChange, available }: Props) {
           <button
             key={p}
             type="button"
+            // Only blocked while an apply is in flight. A not-yet-known
+            // `current` must not disable the control: if the first
+            // get_settings lands before the daemon is reachable there is
+            // nothing to retry it, and the switcher would stay dead.
             onClick={() => apply(p)}
-            disabled={busy || current == null}
+            disabled={busy}
             className={
               'px-3.5 py-1.5 text-[11px] font-medium rounded-md font-mono tracking-wide uppercase transition ' +
               (active
