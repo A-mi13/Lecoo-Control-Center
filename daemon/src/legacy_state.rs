@@ -108,10 +108,10 @@ impl Cursor<'_> {
                 B::Max75Percent,
                 B::Max100Percent,
             ])?,
-            step_up:        self.pick(STEPS)?,
-            step_down:      self.pick(STEPS)?,
-            delay_at_max:   self.pick(DELAYS)?,
-            delay_at_min:   self.pick(DELAYS)?,
+            step_up: self.pick(STEPS)?,
+            step_down: self.pick(STEPS)?,
+            delay_at_max: self.pick(DELAYS)?,
+            delay_at_min: self.pick(DELAYS)?,
         })
     }
 

@@ -31,9 +31,7 @@ impl LogControl {
 
     pub fn set_level(&self, level: &str) -> Result<(), String> {
         let filter = build_filter(level).map_err(|e| e.to_string())?;
-        self.reload_handle
-            .modify(|f| *f = filter)
-            .map_err(|e| e.to_string())
+        self.reload_handle.modify(|f| *f = filter).map_err(|e| e.to_string())
     }
 }
 
@@ -45,13 +43,10 @@ pub fn init(verbose: bool) -> Arc<LogControl> {
     let (file_writer, guard) = tracing_appender::non_blocking(appender);
 
     let initial_level = if verbose { "debug" } else { "info" };
-    let filter =
-        build_filter(initial_level).unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = build_filter(initial_level).unwrap_or_else(|_| EnvFilter::new("info"));
     let (filter_layer, reload_handle) = reload::Layer::new(filter);
 
-    let stdout_layer = tracing_subscriber::fmt::layer()
-        .with_target(false)
-        .with_ansi(true);
+    let stdout_layer = tracing_subscriber::fmt::layer().with_target(false).with_ansi(true);
 
     let file_layer = tracing_subscriber::fmt::layer()
         .with_target(false)
@@ -66,11 +61,7 @@ pub fn init(verbose: bool) -> Arc<LogControl> {
 
     tracing::info!("logging initialised at {}", log_dir.display());
 
-    Arc::new(LogControl {
-        _guard: Mutex::new(Some(guard)),
-        reload_handle,
-        log_dir,
-    })
+    Arc::new(LogControl { _guard: Mutex::new(Some(guard)), reload_handle, log_dir })
 }
 
 fn build_filter(level: &str) -> Result<EnvFilter, tracing_subscriber::filter::ParseError> {
@@ -104,10 +95,7 @@ fn resolve_log_dir() -> PathBuf {
 /// `chrono` for one date string and use SystemTime arithmetic instead.
 fn chrono_today() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let (y, m, d) = civil_from_days((secs / 86_400) as i64);
     format!("{y:04}-{m:02}-{d:02}")
 }

@@ -295,10 +295,17 @@ pub enum ConnectionStatus {
     Disconnected,
     Connecting,
     /// Empty version: connected, but capability discovery failed.
-    Connected { daemon_version: String },
+    Connected {
+        daemon_version: String,
+    },
     /// The daemon runs, but refuses to touch this board's EC.
-    Unsupported { board: String, chip: Option<String> },
-    Error { message: String },
+    Unsupported {
+        board: String,
+        chip: Option<String>,
+    },
+    Error {
+        message: String,
+    },
 }
 
 pub struct AppState {
@@ -356,9 +363,7 @@ mod tests {
     /// not the fields inside struct variants — that needs `rename_all_fields`.
     #[test]
     fn connection_status_field_matches_frontend_contract() {
-        let s = ConnectionStatus::Connected {
-            daemon_version: "0.6.0".into(),
-        };
+        let s = ConnectionStatus::Connected { daemon_version: "0.6.0".into() };
         let json = serde_json::to_value(&s).expect("serialize");
         assert!(
             json.get("daemonVersion").is_some(),
@@ -408,14 +413,8 @@ mod tests {
     /// `duty_max`, which silently read as undefined).
     #[test]
     fn fan_cap_field_matches_frontend_contract() {
-        let f = FanCapView {
-            index: "cpu".into(),
-            duty_max: 220,
-        };
+        let f = FanCapView { index: "cpu".into(), duty_max: 220 };
         let json = serde_json::to_value(&f).expect("serialize");
-        assert!(
-            json.get("dutyMax").is_some(),
-            "frontend reads fans[].dutyMax, but Rust serialized: {json}"
-        );
+        assert!(json.get("dutyMax").is_some(), "frontend reads fans[].dutyMax, but Rust serialized: {json}");
     }
 }

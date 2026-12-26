@@ -28,6 +28,7 @@ Scope is optional (e.g., `feat(gui): ...`, `fix(daemon): ...`).
 2. One concern per PR — don't bundle unrelated changes
 3. Reference the spec in `docs/superpowers/specs/` if the change is architectural
 4. Include test results or screenshots in the PR body when applicable
+5. Run `scripts/fmt.sh` after changing Rust code — CI checks the files written in this fork, upstream files keep their own formatting
 
 ## Reporting issues
 

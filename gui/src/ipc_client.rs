@@ -34,10 +34,7 @@ pub fn intent_from_key(key: &str) -> Option<ChargeIntent> {
         other => {
             let range = other.strip_prefix("preserve:")?;
             let (min, max) = range.split_once('-')?;
-            Some(ChargeIntent::Preserve(Some(ChargeRange {
-                min: min.parse().ok()?,
-                max: max.parse().ok()?,
-            })))
+            Some(ChargeIntent::Preserve(Some(ChargeRange { min: min.parse().ok()?, max: max.parse().ok()? })))
         }
     }
 }
@@ -219,9 +216,7 @@ impl IpcClient {
                 Err(DiscoveryError::Unsupported { board: info.board, chip: info.chip })
             }
             IpcResponse::Error(e) => Err(DiscoveryError::Other(anyhow!("{}", describe_error(&e)))),
-            other => Err(DiscoveryError::Other(anyhow!(
-                "unexpected response to GetCapabilities: {other:?}"
-            ))),
+            other => Err(DiscoveryError::Other(anyhow!("unexpected response to GetCapabilities: {other:?}"))),
         }
     }
 }

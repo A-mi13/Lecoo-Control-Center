@@ -119,10 +119,7 @@ impl From<FanModeArg> for FanMode {
 
 #[tauri::command(async)]
 pub fn set_fan_mode(fan: FanArg, mode: FanModeArg) -> Result<(), String> {
-    send_one(IpcRequest::SetFanMode {
-        fan: fan.into(),
-        mode: mode.into(),
-    })
+    send_one(IpcRequest::SetFanMode { fan: fan.into(), mode: mode.into() })
 }
 
 /// Fans at maximum for a while. The daemon runs the timer and caps it, so the
@@ -164,11 +161,7 @@ pub fn set_charge_intent(key: String, state: State<'_, Arc<AppState>>) -> Result
 /// A user-defined range. The daemon checks it against the board's own bounds
 /// and rejects it on boards whose thresholds are fixed in firmware.
 #[tauri::command(async)]
-pub fn set_charge_range(
-    min: u8,
-    max: u8,
-    state: State<'_, Arc<AppState>>,
-) -> Result<ApplyOutcome, String> {
+pub fn set_charge_range(min: u8, max: u8, state: State<'_, Arc<AppState>>) -> Result<ApplyOutcome, String> {
     apply_charge(ChargeIntent::Preserve(Some(ChargeRange { min, max })), &state)
 }
 
@@ -221,9 +214,13 @@ pub fn set_keyboard_backlight(level: KeyboardBacklightArg) -> Result<(), String>
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PowerLedModeArg {
     Auto,
-    Custom { value: u8 },
+    Custom {
+        value: u8,
+    },
     /// `BreathConfig` keeps its snake_case fields, as does presets.ts
-    Animation { config: BreathConfig },
+    Animation {
+        config: BreathConfig,
+    },
 }
 
 impl From<PowerLedModeArg> for PowerLedMode {
@@ -325,9 +322,7 @@ pub fn set_tray_labels(labels: TrayLabels, app: tauri::AppHandle) -> Result<(), 
 /// app sits in the tray.
 #[tauri::command]
 pub fn set_poll_paused(paused: bool, state: State<'_, Arc<AppState>>) {
-    state
-        .poll_paused
-        .store(paused, std::sync::atomic::Ordering::Relaxed);
+    state.poll_paused.store(paused, std::sync::atomic::Ordering::Relaxed);
     if !paused {
         // Resume: wake the poller out of its parked sleep so the user sees
         // a fresh sample immediately instead of waiting up to PAUSED_CHECK_MS.
@@ -341,9 +336,7 @@ pub fn set_poll_paused(paused: bool, state: State<'_, Arc<AppState>>) {
 #[tauri::command]
 pub fn set_poll_interval(seconds: u32, state: State<'_, Arc<AppState>>) {
     let ms = (seconds as u64 * 1000).clamp(500, 60_000);
-    state
-        .poll_interval_ms
-        .store(ms, std::sync::atomic::Ordering::Relaxed);
+    state.poll_interval_ms.store(ms, std::sync::atomic::Ordering::Relaxed);
     // Apply immediately by waking the current sleep.
     state.reconnect_signal.notify_one();
 }
@@ -397,28 +390,18 @@ pub fn set_log_level(level: String, log_ctl: State<'_, Arc<LogControl>>) -> Resu
 
 #[cfg(target_os = "windows")]
 fn open_in_explorer(path: &std::path::Path) -> std::io::Result<()> {
-    std::process::Command::new("explorer")
-        .arg(path)
-        .spawn()
-        .map(|_| ())
+    std::process::Command::new("explorer").arg(path).spawn().map(|_| ())
 }
 
 #[cfg(target_os = "macos")]
 fn open_in_explorer(path: &std::path::Path) -> std::io::Result<()> {
-    std::process::Command::new("open")
-        .arg(path)
-        .spawn()
-        .map(|_| ())
+    std::process::Command::new("open").arg(path).spawn().map(|_| ())
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn open_in_explorer(path: &std::path::Path) -> std::io::Result<()> {
-    std::process::Command::new("xdg-open")
-        .arg(path)
-        .spawn()
-        .map(|_| ())
+    std::process::Command::new("xdg-open").arg(path).spawn().map(|_| ())
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -463,8 +446,7 @@ mod tests {
 
     #[test]
     fn led_auto_and_static_payloads_deserialize() {
-        let auto: PowerLedModeArg =
-            serde_json::from_str(r#"{"kind":"auto"}"#).expect("auto payload");
+        let auto: PowerLedModeArg = serde_json::from_str(r#"{"kind":"auto"}"#).expect("auto payload");
         assert!(matches!(auto, PowerLedModeArg::Auto));
 
         let stat: PowerLedModeArg =
@@ -483,8 +465,7 @@ mod tests {
         let auto: FanModeArg = serde_json::from_str(r#"{"kind":"auto"}"#).expect("fan auto");
         assert!(matches!(auto, FanModeArg::Auto));
 
-        let kbd: KeyboardBacklightArg =
-            serde_json::from_str(r#"{"kind":"medium"}"#).expect("kbd preset");
+        let kbd: KeyboardBacklightArg = serde_json::from_str(r#"{"kind":"medium"}"#).expect("kbd preset");
         assert!(matches!(kbd, KeyboardBacklightArg::Medium));
 
         let kbd_custom: KeyboardBacklightArg =
@@ -495,8 +476,7 @@ mod tests {
     /// Power profile is passed as a bare string, not a tagged object.
     #[test]
     fn power_profile_payload_deserializes() {
-        let p: PowerProfileArg =
-            serde_json::from_str(r#""Performance""#).expect("profile payload");
+        let p: PowerProfileArg = serde_json::from_str(r#""Performance""#).expect("profile payload");
         assert!(matches!(p, PowerProfileArg::Performance));
     }
 }

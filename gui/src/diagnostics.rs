@@ -14,10 +14,7 @@ pub fn collect(app_state: &Arc<AppState>, log_ctl: &Arc<LogControl>) -> String {
     buf.push_str("Paste this block into your GitHub issue.\n\n");
 
     buf.push_str("**Versions**\n");
-    buf.push_str(&format!(
-        "- GUI: {}\n",
-        env!("CARGO_PKG_VERSION"),
-    ));
+    buf.push_str(&format!("- GUI: {}\n", env!("CARGO_PKG_VERSION"),));
     if let Some(git) = option_env!("LECOO_GIT_SHA") {
         buf.push_str(&format!("- Git: {git}\n"));
     }

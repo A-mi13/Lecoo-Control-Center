@@ -84,7 +84,9 @@ fn main() {
     }
 
     if caps.led.animation {
-        for mode in [PowerLedMode::Auto, PowerLedMode::Custom(60), PowerLedMode::Animation(BreathConfig::PING)] {
+        for mode in
+            [PowerLedMode::Auto, PowerLedMode::Custom(60), PowerLedMode::Animation(BreathConfig::PING)]
+        {
             c.set(Req::SetLedMode(mode));
             let stored = c.settings().led_mode == mode;
             c.report(stored, &format!("LED {mode:?}: stored {stored}"));
@@ -108,7 +110,9 @@ fn main() {
     for intent in intents.chain(ranges.map(|r| ChargeIntent::Preserve(Some(r)))) {
         // A precondition is a valid answer on boards that have them
         let _ = c.ask(Req::SetChargeIntent(intent));
-        let Res::ChargeStatus(st) = c.ask(Req::GetChargeStatus) else { panic!("GetChargeStatus") };
+        let Res::ChargeStatus(st) = c.ask(Req::GetChargeStatus) else {
+            panic!("GetChargeStatus")
+        };
         let ok = st.desired == intent && (st.effective == intent || st.pending.is_some());
         c.report(ok, &format!("charge {intent:?}: in force {:?}", st.effective));
     }

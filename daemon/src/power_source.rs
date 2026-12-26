@@ -45,8 +45,12 @@ fn apply(ec: &EcDevice, ac: bool) -> bool {
     if ec.profile.power.is_none() {
         return true;
     }
-    let Ok(mut state) = handlers::get_state() else { return false };
-    let Some(profile) = wanted(&state, ac) else { return true };
+    let Ok(mut state) = handlers::get_state() else {
+        return false;
+    };
+    let Some(profile) = wanted(&state, ac) else {
+        return true;
+    };
 
     if let Err(e) = ec::apply_power_profile(ec, &profile) {
         log::warn!("Profile for the power source not applied: {e}");

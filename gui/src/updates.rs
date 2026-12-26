@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 // beta cycle every release is a prerelease, which would mean a permanent
 // 404 here. We pick the first release in the array (GitHub returns them
 // in published-at descending order).
-const GITHUB_API_URL: &str =
-    "https://api.github.com/repos/A-mi13/Lecoo-Control-Center/releases?per_page=10";
+const GITHUB_API_URL: &str = "https://api.github.com/repos/A-mi13/Lecoo-Control-Center/releases?per_page=10";
 
 #[derive(Debug, Deserialize)]
 struct GhRelease {
@@ -54,10 +53,7 @@ pub fn check_for_update() -> Result<UpdateCheck, String> {
         .read_json()
         .map_err(|e| e.to_string())?;
 
-    let release = releases
-        .into_iter()
-        .next()
-        .ok_or_else(|| "no releases published yet".to_string())?;
+    let release = releases.into_iter().next().ok_or_else(|| "no releases published yet".to_string())?;
 
     let latest = release.tag_name.trim_start_matches('v').to_string();
     let current = env!("CARGO_PKG_VERSION").to_string();
@@ -84,10 +80,7 @@ fn is_newer(candidate: &str, baseline: &str) -> bool {
 fn compare_version(a: &str, b: &str) -> std::cmp::Ordering {
     let parse = |s: &str| {
         let (numeric, _) = s.split_once('-').unwrap_or((s, ""));
-        let parts: Vec<u64> = numeric
-            .split('.')
-            .map(|p| p.parse::<u64>().unwrap_or(0))
-            .collect();
+        let parts: Vec<u64> = numeric.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect();
         let has_suffix = s.contains('-');
         (parts, has_suffix)
     };

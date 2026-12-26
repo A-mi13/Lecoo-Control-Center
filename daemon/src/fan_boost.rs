@@ -25,7 +25,7 @@ const RESTORE_ATTEMPTS: u32 = 5;
 /// cancelled one recognises that it's no longer in charge.
 #[derive(Default)]
 struct Boost {
-    last:    u32,
+    last: u32,
     running: Option<(u32, Instant)>,
 }
 

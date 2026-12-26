@@ -28,10 +28,7 @@ pub fn run() {
             tray::bring_window_to_front(app);
         }))
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(app_state.clone())
         .manage(_log_ctl.clone())
         .invoke_handler(tauri::generate_handler![

@@ -6,9 +6,9 @@
 /// What one candidate window holds where the profile expects its sensors
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
-    pub base:  u16,
+    pub base: u16,
     pub cpu_c: u8,
-    pub rsoc:  Option<u8>,
+    pub rsoc: Option<u8>,
 }
 
 /// Up to this the temperature alone has always been trusted
