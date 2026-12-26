@@ -7,7 +7,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
-## [0.4.0-beta] - 2026-12-26
+## [0.4.1-beta] - 2026-12-26
 
 Synced with upstream `0.6.0`. Also the first release to carry everything listed
 under `0.3.0-beta`: that tag was pushed, but its build failed and no installer
@@ -52,6 +52,13 @@ was ever published.
   and `serde_json` included.
 
 ### Fixed
+- **The daemon could not start on a hot laptop.** It finds the EC's memory window
+  by looking for a believable CPU temperature and only believed values below
+  80 °C. The window is now confirmed by the battery level as well, which also
+  makes picking a wrong one much less likely.
+- **The old daemon kept running for a while after its service was stopped**, next
+  to the new one during an update.
+- A fixed fan speed below what the EC uses at idle, zero included, is refused.
 - **Settings that did nothing.** "Start minimized", "Show tray icon",
   "Temperature unit" and "Auto-check updates" were stored and never used.
 - **The temperature chart was drawn in black.** A canvas can't resolve CSS
@@ -79,7 +86,7 @@ was ever published.
 
 ## [0.3.0-beta] - 2026-08-07
 
-_Tagged, but never published: the release build failed. Shipped with 0.4.0-beta._
+_Tagged, but never published: the release build failed. Shipped with 0.4.1-beta._
 
 A bug-hunt release. Two review passes over the GUI, the daemon and the IPC
 layer turned up a batch of real defects — several of them silent, where the app

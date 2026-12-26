@@ -187,13 +187,19 @@ struct SystemPowerStatus {
     battery_full_life_time: u32,
 }
 
+fn power_status() -> Option<SystemPowerStatus> {
+    let mut status = SystemPowerStatus::default();
+    (unsafe { GetSystemPowerStatus(&mut status) } != 0).then_some(status)
+}
+
+/// Battery level, None if Windows can't tell, which it reports as 255
+pub fn battery_percent() -> Option<u8> {
+    power_status().map(|s| s.battery_life_percent).filter(|p| *p <= 100)
+}
+
 /// None if Windows can't tell, which it reports as 255
 pub fn ac_online() -> Option<bool> {
-    let mut status = SystemPowerStatus::default();
-    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
-        return None;
-    }
-    match status.ac_line_status {
+    match power_status()?.ac_line_status {
         0 => Some(false),
         1 => Some(true),
         _ => None,

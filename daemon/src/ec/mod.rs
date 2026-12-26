@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+mod hram;
 #[cfg(target_os = "linux")]
 mod sys_linux;
 #[cfg(target_os = "linux")]
@@ -84,9 +85,12 @@ impl EcDevice {
         self.rt.hram_offset
     }
 
-    /// Temperature stays the primary signal; RSOC only breaks ties between
-    /// several plausible windows, so this never rejects what used to work.
+    /// Retried because another process may be on the same Super I/O port pair for
+    /// a moment, an old daemon still shutting down during an update for one
     fn detect_hram(&self) -> Result<u16> {
+        const ATTEMPTS: u32 = 10;
+        const BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
+
         let temp = match self.profile.sensor(SensorRole::Cpu).map(|s| s.addr) {
             Some(Addr::Ram(off)) => off,
             _ => bail!("Profile {} has no RAM-based CPU sensor", self.profile.id),
@@ -96,33 +100,32 @@ impl EcDevice {
             _ => None,
         });
 
-        let mut candidates = Vec::new();
-        for &base in self.profile.hram_candidates {
-            if let Ok(t) = self.read_abs(base + temp) {
-                // A REALLY(!) weak heuristic for detecting HRAM window
-                // TOOD: use a real cpuid op for real temp value!
-                if t > 0x10 && t < 0x50 {
-                    candidates.push(base);
-                }
-            }
-        }
+        for attempt in 1..=ATTEMPTS {
+            let readings: Vec<hram::Reading> = self
+                .profile
+                .hram_candidates
+                .iter()
+                .filter_map(|&base| {
+                    Some(hram::Reading {
+                        base,
+                        cpu_c: self.read_abs(base + temp).ok()?,
+                        rsoc: rsoc.and_then(|off| self.read_abs(base + off).ok()),
+                    })
+                })
+                .collect();
 
-        match candidates.len() {
-            0 => bail!("Failed to detect HRAM window base address"),
-            1 => Ok(candidates[0]),
-            _ => {
-                // unlikely case!!!
-                if let Some(off) = rsoc {
-                    for &base in &candidates {
-                        if matches!(self.read_abs(base + off), Ok(v) if v <= 100) {
-                            return Ok(base);
-                        }
-                    }
-                }
-                log::warn!("Ambiguous HRAM window, candidates: {:04X?}", candidates);
-                Ok(candidates[0])
+            let os_percent = crate::services::battery_percent();
+            if let Some(base) = hram::pick(&readings, os_percent) {
+                return Ok(base);
+            }
+            log::warn!(
+                "HRAM window not found, attempt {attempt}/{ATTEMPTS}. Battery {os_percent:?}, read {readings:X?}"
+            );
+            if attempt < ATTEMPTS {
+                std::thread::sleep(BACKOFF);
             }
         }
+        bail!("Failed to detect HRAM window base address")
     }
 
     /// Executes a closure safely within a locked Mutex context.
@@ -132,7 +135,9 @@ impl EcDevice {
     where
         F: FnOnce(&EcBatch) -> Result<R>,
     {
-        let guard = self.io.lock().unwrap();
+        // A panic in an earlier batch must not take the EC away for good: every
+        // transaction sets up its own index, there is no half-done state to fear
+        let guard = self.io.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
         // Mark the lock as held so the watchdog can spot batches that
         // overstay their welcome (e.g. EC stuck in an SMI).

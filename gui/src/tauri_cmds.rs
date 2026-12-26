@@ -106,7 +106,6 @@ impl From<FanArg> for FanIndex {
 pub enum FanModeArg {
     Auto,
     Full,
-    Custom { pwm: u8 },
 }
 
 impl From<FanModeArg> for FanMode {
@@ -114,7 +113,6 @@ impl From<FanModeArg> for FanMode {
         match m {
             FanModeArg::Auto => FanMode::Auto,
             FanModeArg::Full => FanMode::Full,
-            FanModeArg::Custom { pwm } => FanMode::Custom(pwm),
         }
     }
 }
@@ -465,9 +463,8 @@ mod tests {
         let full: FanModeArg = serde_json::from_str(r#"{"kind":"full"}"#).expect("fan full");
         assert!(matches!(full, FanModeArg::Full));
 
-        let custom: FanModeArg =
-            serde_json::from_str(r#"{"kind":"custom","pwm":120}"#).expect("fan custom");
-        assert!(matches!(custom, FanModeArg::Custom { pwm: 120 }));
+        // A fixed duty can overheat the laptop, the GUI has no business sending one
+        assert!(serde_json::from_str::<FanModeArg>(r#"{"kind":"custom","pwm":0}"#).is_err());
 
         let auto: FanModeArg = serde_json::from_str(r#"{"kind":"auto"}"#).expect("fan auto");
         assert!(matches!(auto, FanModeArg::Auto));

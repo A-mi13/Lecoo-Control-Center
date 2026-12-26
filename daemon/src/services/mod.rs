@@ -11,7 +11,17 @@ mod win_standby;
 #[cfg(target_os = "linux")]
 pub use systemd_service::{get_board_name, get_host_info, init_logger};
 #[cfg(target_os = "windows")]
-pub use win_service::{ac_online, get_board_name, get_host_info, init_logger};
+pub use win_service::{ac_online, battery_percent, get_board_name, get_host_info, init_logger};
+
+/// Battery level as the kernel reports it
+#[cfg(target_os = "linux")]
+pub fn battery_percent() -> Option<u8> {
+    ["BAT0", "BAT1"]
+        .iter()
+        .find_map(|bat| std::fs::read_to_string(format!("/sys/class/power_supply/{bat}/capacity")).ok())
+        .and_then(|s| s.trim().parse().ok())
+        .filter(|p| *p <= 100)
+}
 
 /// Unknown on Linux until logind reports a change
 #[cfg(not(windows))]
@@ -54,8 +64,12 @@ pub fn start(tx: Sender<InternalEvent>) -> JoinHandle<()> {
                 log::error!("logind listener failed: {e}");
             }
             #[cfg(windows)]
-            if let Err(e) = win_service::run_as_service(tx) {
-                log::error!("Windows service listener failed: {e}");
+            match win_service::run_as_service(tx) {
+                // Stopped. The main thread is parked in accept() and would keep the
+                // process alive, serving clients and poking the EC next to the
+                // daemon that replaces this one during an update
+                Ok(()) => std::process::exit(0),
+                Err(e) => log::error!("Windows service listener failed: {e}"),
             }
         })
         .expect("failed to spawn service-listener")
