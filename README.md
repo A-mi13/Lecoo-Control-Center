@@ -96,9 +96,11 @@ If you successfully run this on an unlisted hardware revision or a different Emd
 
 The recommended way to install is via the MSI:
 
-1. Grab the latest `LecooControlCenter_*.msi` from the [Releases page](https://github.com/A-mi13/Lecoo-Control-Center/releases) once a tagged build is published, **or** build one yourself from source (see below).
+1. Grab the latest `LecooControlCenter_*.msi` from the [Releases page](https://github.com/A-mi13/Lecoo-Control-Center/releases), **or** build one yourself from source (see below).
 2. Run it as Administrator. The installer copies the GUI and daemon into `C:\Program Files\LecooControlCenter\` and registers the daemon as a Windows service called `LecooControlDaemon` (LocalSystem, auto-start).
 3. After install, open **Lecoo Control Center** from the Start menu. The GUI launches as a regular user — the service is already running in the background and handling EC access.
+
+> **Nothing happens on double-click, or "Windows protected your PC"?** The installer isn't code-signed yet, so SmartScreen holds it back. Right-click the file → **Properties** → tick **Unblock** → **OK**, then run it again. In the blue window it is **More info → Run anyway**. The release page lists the file's SHA-256 if you want to check it first.
 
 To verify the service after install:
 
@@ -160,7 +162,7 @@ Bugs that clearly come from the daemon / CLI / EC layer are also welcome upstrea
 
 ## Known limitations
 
-- **The MSI is not yet code-signed.** Windows SmartScreen will warn about an "unrecognized app" on first run — click *More info → Run anyway*. We'll sign once the GUI hits a tagged release.
+- **The MSI is not yet code-signed**, so Windows SmartScreen may stop it. See [Installation](#installation).
 - **No custom fan curves in this GUI.** A curve evaluated client-side (as in `0.1.0` / `0.1.1`) means polling and writing the EC several times per second. On these boards EC port-I/O frequently triggers System Management Interrupts, which briefly stall the whole CPU and surface as DPC latency, audio glitches and FPS drops. A correct implementation needs hysteresis, a failsafe path if the daemon crashes mid-curve, and per-board tuning — that's upstream's call to make, and we'll wire the GUI to it once it ships. Meanwhile the EC's built-in thermal table (Auto mode) is the right answer.
 - **The in-app updater only points at the release page**, it doesn't download or install the new MSI for you. Tauri's full updater requires a signed build, so it stays unwired until signing happens.
 - **Sensor polling is kept light.** One sample every 3 s by default while the window is open, once a minute while it is hidden, none at all in Modern Standby.

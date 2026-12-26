@@ -127,12 +127,14 @@ jobs:
             echo "2. Run it as Administrator. The installer registers \`LecooControlDaemon\` as a Windows service and starts it."
             echo "3. Open **LecooControlCenter** from the Start menu."
             echo ""
+            echo "**Nothing happens, or \"Windows protected your PC\"?** The installer isn't code-signed yet, so SmartScreen holds it back. Right-click the file → **Properties** → tick **Unblock** → **OK**, then run it again. In the blue window it is **More info → Run anyway**."
+            echo ""
             echo "### Verify integrity"
             echo ""
             echo "The accompanying \`.sha256\` file holds the SHA-256 of the MSI:"
             echo ""
             echo "\`\`\`powershell"
-            echo "Get-FileHash -Algorithm SHA256 .\"${msi}\""
+            echo "Get-FileHash -Algorithm SHA256 \"${msi}\""
             echo "\`\`\`"
           } >> release_notes.md
           cat release_notes.md

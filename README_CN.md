@@ -96,9 +96,11 @@ GUI 处于 **Beta** 阶段。全部七个功能阶段(shell、遥测、仪表盘
 
 推荐路径是 MSI:
 
-1. 从 [Releases 页面](https://github.com/A-mi13/Lecoo-Control-Center/releases) 拿到最新的 `LecooControlCenter_*.msi`(首个标签发布后),**或** 按下文从源码自行构建。
+1. 从 [Releases 页面](https://github.com/A-mi13/Lecoo-Control-Center/releases) 拿到最新的 `LecooControlCenter_*.msi`,**或** 按下文从源码自行构建。
 2. 以管理员身份运行。安装包会把 GUI 与守护进程复制到 `C:\Program Files\LecooControlCenter\`,并将守护进程注册为名为 `LecooControlDaemon` 的 Windows 服务(LocalSystem,自启动)。
 3. 安装完成后,从开始菜单打开 **Lecoo Control Center**,以普通用户身份启动 —— 服务已经在后台运行并接管 EC 访问。
+
+> **双击没有反应,或出现“Windows 已保护你的电脑”?** 安装包尚未代码签名,因此会被 SmartScreen 拦截。右键单击文件 → **属性** → 勾选**解除锁定** → **确定**,然后重新运行。在蓝色窗口中选择**更多信息 → 仍要运行**。如需先行校验,发布页面附有文件的 SHA-256。
 
 验证服务:
 
@@ -158,7 +160,7 @@ GUI 日常开发:`pnpm tauri dev` 在 `localhost:5173` 上启动 Vite 并打开�
 
 ## 已知限制
 
-- **MSI 尚未代码签名。** 首次运行时 Windows SmartScreen 会提示"未识别的应用程序"——点击*更多信息 → 仍然运行*。GUI 发布带签名版本后会处理。
+- **MSI 尚未代码签名**,可能会被 Windows SmartScreen 拦截。参见[安装](#安装)。
 - **GUI 不提供自定义风扇曲线。** 在客户端评估曲线(如 `0.1.0` / `0.1.1`)意味着每秒多次访问 EC。在这些主板上 EC port-I/O 经常触发系统管理中断(SMI),会短暂阻塞整个 CPU,表现为 DPC 延迟、声音卡顿、游戏掉帧。正确实现需要迟滞、守护进程崩溃保护和分主板调校——属于上游守护进程的职责,我们会在它就绪后接入。在此之前,使用 EC 内置温控表(自动模式)是正确做法。
 - **应用内更新检查只会跳转到发布页面**,不会下载也不会安装新 MSI。Tauri 完整 updater 需要签名构建,签名前保留为提示模式。
 - **传感器轮询保持轻量。** 窗口打开时默认每 3 秒一次,隐藏时每分钟一次,Modern Standby 期间完全不采样。
