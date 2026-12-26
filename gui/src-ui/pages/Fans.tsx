@@ -126,10 +126,6 @@ export default function Fans() {
       )}
 
       {noFans ? null : <BoostCard />}
-
-      <Card title={t('fans.curve_disabled_title')}>
-        <p className="text-sm text-text">{t('fans.curve_disabled_body')}</p>
-      </Card>
     </div>
   );
 }

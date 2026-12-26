@@ -121,8 +121,6 @@
       "full": "Forces the fan to maximum. The controller takes over again when the laptop sleeps or shuts down."
     },
     "unsupported": "Fan control isn't supported on this board ({{board}}).",
-    "curve_disabled_title": "Why no manual speed",
-    "curve_disabled_body": "Fan speeds are left to the controller on purpose. Following a curve from the app would mean writing to the EC several times a second, which on these boards causes audio glitches and FPS drops, and a fixed speed can overheat the laptop under load. Auto uses the EC's built-in thermal table.",
     "boost": {
       "title": "Boost",
       "body": "Both fans at top speed for a short while, for example to cool down after a game. They return to the selected mode on their own.",
