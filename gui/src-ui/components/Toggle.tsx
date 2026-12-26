@@ -24,7 +24,7 @@ export function Toggle({ checked, onChange, disabled, label }: Props) {
     >
       <span
         className={
-          'absolute top-[2px] h-[16px] w-[16px] rounded-full bg-white shadow transition-all ' +
+          'absolute top-[2px] h-[16px] w-[16px] rounded-full bg-white shadow-sm transition-all ' +
           (checked ? 'left-[18px]' : 'left-[2px]')
         }
       />

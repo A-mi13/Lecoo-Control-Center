@@ -163,7 +163,7 @@ function KeyboardPreview({ opacity }: { opacity: number }) {
           {Array.from({ length: count }).map((_, kIdx) => (
             <div
               key={kIdx}
-              className="h-6 flex-1 rounded-sm border border-border"
+              className="h-6 flex-1 rounded-xs border border-border"
               style={{
                 background: `rgba(88, 166, 255, ${opacity.toFixed(3)})`,
                 boxShadow:

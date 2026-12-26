@@ -32,8 +32,8 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
-directories = "5"
-parking_lot = "0.12"
+directories = "6"
+parking_lot = "0.13"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

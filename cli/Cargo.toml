@@ -12,7 +12,7 @@ ipc = { path = "../ipc" }
 lecoo-types.workspace = true
 lexopt = "0.3"
 anyhow = "1.0"
-rust-i18n = "3"
+rust-i18n = "4"
 sys-locale = "0.3"
 strsim = "0.11.1"
 ctrlc = "3"

@@ -17,11 +17,11 @@ path = "src/bin/stats.rs"
 
 [dependencies]
 tiny_http = "0.12.0"
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
 clap = { version = "4", features = ["derive"] }
 # Only to read the pre-0.6 wire format, see src/legacy.rs
 bincode = "2.0"
-simplelog = "0.11"
+simplelog = "0.12"
 log = "0.4"

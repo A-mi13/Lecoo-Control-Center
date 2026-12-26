@@ -64,7 +64,7 @@ export function DaemonOverlay() {
     <div
       role="alertdialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs"
     >
       <div className="max-w-md w-[90%] bg-bg-elev border border-border rounded-xl p-5 shadow-2xl">
         <div className="flex items-center gap-2 mb-2">

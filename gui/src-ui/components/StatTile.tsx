@@ -24,7 +24,7 @@ export function StatTile({
 
   return (
     <div className="bg-bg-elev border border-border rounded-xl px-4 py-3 relative overflow-hidden">
-      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
+      <div className="absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent via-white/10 to-transparent" />
       <div className="text-[10px] uppercase tracking-widest font-semibold font-mono text-mute">
         {label}
       </div>

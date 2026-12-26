@@ -1,8 +1,12 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
 
-[data-theme='dark'] {
+/* Every --color-* here becomes a utility (bg-bg, text-mute, ...). The values
+   are the dark theme, [data-theme='light'] below overrides the same variables.
+   `static` keeps the ones that are only used from inline styles. */
+@theme static {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Consolas', monospace;
+
   --color-bg: #0d1117;
   --color-bg-elev: #161b22;
   --color-bg-sidebar: #010409;
@@ -15,6 +19,16 @@
   --color-ok: #56d364;
   --color-warn: #f0883e;
   --color-purple: #a371f7;
+}
+
+/* Tailwind 4 dropped the pointer cursor from buttons */
+@layer base {
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+[data-theme='dark'] {
   color-scheme: dark;
 }
 

@@ -15,9 +15,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "baseUrl": ".",
     "paths": {
-      "@/*": ["src-ui/*"]
+      "@/*": ["./src-ui/*"]
     }
   },
   "include": ["src-ui"],

@@ -13,7 +13,7 @@ export function Card({ title, action, children, className }: Props) {
       className={
         'relative bg-bg-elev border border-border rounded-xl p-4 ' +
         'before:absolute before:inset-x-0 before:top-0 before:h-px ' +
-        'before:bg-gradient-to-r before:from-transparent before:via-white/10 before:to-transparent ' +
+        'before:bg-linear-to-r before:from-transparent before:via-white/10 before:to-transparent ' +
         'before:pointer-events-none ' +
         (className ?? '')
       }

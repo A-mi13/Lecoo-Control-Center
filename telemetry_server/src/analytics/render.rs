@@ -95,7 +95,7 @@ impl Table {
     /// shape this build does not know.
     pub fn query_free(conn: &Connection, sql: &str) -> rusqlite::Result<Self> {
         let mut stmt = conn.prepare(sql)?;
-        let headers: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+        let headers: Vec<String> = stmt.column_names().map(|n| n.to_string()).collect();
         let width = headers.len();
 
         let rows = stmt

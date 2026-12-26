@@ -197,7 +197,7 @@ function FanBar({ label, rpm, pct }: { label: string; rpm: number; pct: number }
       </div>
       <div className="h-1.5 bg-bg rounded-full overflow-hidden border border-border">
         <div
-          className="h-full bg-gradient-to-r from-accent to-purple transition-[width] duration-500"
+          className="h-full bg-linear-to-r from-accent to-purple transition-[width] duration-500"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -266,7 +266,7 @@ function BatteryCard({ title, percent, limitMin, limitMax, acConnected, t }: Bat
 
       <div className="h-2 bg-bg rounded-full overflow-hidden border border-border relative">
         <div
-          className={`h-full bg-gradient-to-r ${barColor} transition-[width] duration-500`}
+          className={`h-full bg-linear-to-r ${barColor} transition-[width] duration-500`}
           style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
         />
         {hasLimit ? (
