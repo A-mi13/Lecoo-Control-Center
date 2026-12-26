@@ -72,7 +72,7 @@ export function PowerRing({ duty, effect, replay, label }: Props) {
         style={{
           opacity: visible(duty),
           boxShadow:
-            '0 0 28px 4px rgba(234,242,255,.55), inset 0 0 18px 2px rgba(234,242,255,.35)',
+            '0 0 36px 8px rgba(234,242,255,.6), inset 0 0 24px 4px rgba(234,242,255,.4)',
         }}
       />
       <div

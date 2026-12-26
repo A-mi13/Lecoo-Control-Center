@@ -344,6 +344,28 @@ describe('keyboard use', () => {
     );
   });
 
+  it('lights the drawing while the slider is dragged, the hardware only after', async () => {
+    render(<Keyboard />);
+    const slider = screen.getByRole('slider') as HTMLInputElement;
+    await waitFor(() => expect(slider.disabled).toBe(false));
+    const light = () => Number(screen.getByTestId('backlight').style.opacity);
+
+    const seen = [0, 64, 128, 192, 255].map((v) => {
+      fireEvent.change(slider, { target: { value: String(v) } });
+      return light();
+    });
+    expect(seen[0]).toBe(0);
+    expect(seen[4]).toBe(1);
+    // Every quarter of the way has to make a difference one can see
+    seen.slice(1).forEach((v, i) => expect(v - seen[i]).toBeGreaterThan(0.15));
+    expect(sent('set_keyboard_backlight')).toHaveLength(0);
+
+    fireEvent.pointerUp(slider);
+    await waitFor(() =>
+      expect(sent('set_keyboard_backlight')).toEqual([{ level: { kind: 'custom', value: 255 } }]),
+    );
+  });
+
   it('does not apply a slider the focus only passes over', async () => {
     render(<Keyboard />);
     const slider = screen.getByRole('slider');

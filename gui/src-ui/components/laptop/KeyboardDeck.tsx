@@ -56,8 +56,9 @@ function Legends({ fill }: { fill: string }) {
   );
 }
 
-/** `duty` is 0..1. Only the opacity of one layer changes with it. */
+/** `duty` is 0..1. Only the opacity of the two light layers changes with it. */
 export function KeyboardDeck({ duty, label }: { duty: number; label: string }) {
+  const light = visible(duty);
   return (
     <svg
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -65,6 +66,14 @@ export function KeyboardDeck({ duty, label }: { duty: number; label: string }) {
       role="img"
       aria-label={label}
     >
+      <defs>
+        <filter id="lc-under" x="-5%" y="-10%" width="110%" height="120%">
+          <feGaussianBlur stdDeviation={3} />
+        </filter>
+        <filter id="lc-halo" x="-5%" y="-10%" width="110%" height="120%">
+          <feGaussianBlur stdDeviation={2.5} />
+        </filter>
+      </defs>
       <rect width={WIDTH} height={HEIGHT} rx={10} fill="var(--color-chassis)" />
       <circle
         cx={WIDTH / 2}
@@ -75,11 +84,22 @@ export function KeyboardDeck({ duty, label }: { duty: number; label: string }) {
         strokeOpacity={0.35}
         strokeWidth={2}
       />
+      {/* Light that escapes around the keys */}
+      <g data-testid="backlight" style={{ opacity: light }}>
+        <g filter="url(#lc-under)" fill="var(--color-glow)" fillOpacity={0.8}>
+          {KEYS.map((k) => (
+            <rect key={k.id} x={k.x - 1} y={k.y - 1} width={k.w + 2} height={k.h + 2} rx={5} />
+          ))}
+        </g>
+      </g>
       {KEYS.map((k) => (
         <rect key={k.id} x={k.x} y={k.y} width={k.w} height={k.h} rx={4} fill="var(--color-key)" />
       ))}
-      <Legends fill="#6f737c" />
-      <g style={{ opacity: visible(duty) }}>
+      <Legends fill="#5b5f68" />
+      <g style={{ opacity: light }}>
+        <g filter="url(#lc-halo)">
+          <Legends fill="var(--color-glow)" />
+        </g>
         <Legends fill="var(--color-glow)" />
       </g>
     </svg>

@@ -1,8 +1,8 @@
 /**
- * PWM duty to something a screen can show. A LED at 8% duty is clearly lit, 8%
- * opacity is not: the eye works on a curve.
+ * PWM duty to the opacity of a light on the screen. Close to linear, so that
+ * every move of a slider can be seen, but a LED at 1% is lit and has to look so.
  */
 export function visible(duty: number): number {
   if (duty <= 0) return 0;
-  return Math.min(1, Math.pow(Math.min(1, duty), 0.45));
+  return 0.12 + 0.88 * Math.pow(Math.min(1, duty), 0.85);
 }
