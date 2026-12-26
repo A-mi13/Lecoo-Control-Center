@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { useCapabilitiesStore } from '@/stores/capabilities';
-import { useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { useAdoptSettings, useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { SourceProfilesCard } from './power/SourceProfilesCard';
 
 type Profile = 'Silent' | 'Default' | 'Performance';
 
@@ -22,20 +23,10 @@ export default function Power() {
   const [appliedAt, setAppliedAt] = useState<string>('—');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const adopted = useRef<typeof settings>(null);
 
-  // Adopt the daemon's profile, but only when a *new* snapshot arrives. The
-  // effect also re-runs when `busy` flips back to false; without the ref
-  // guard it would re-adopt the snapshot fetched before the apply and snap
-  // the selection back to the old profile. A snapshot that lands mid-apply
-  // is skipped too (it may predate the apply) — the refresh() issued after
-  // the apply brings the authoritative state.
-  useEffect(() => {
-    if (!settings || settings === adopted.current) return;
-    adopted.current = settings;
-    if (busy) return;
-    if (isProfile(settings.powerProfile)) setCurrent(settings.powerProfile);
-  }, [settings, busy]);
+  useAdoptSettings(settings, busy, (s) => {
+    if (isProfile(s.powerProfile)) setCurrent(s.powerProfile);
+  });
 
   async function apply(p: Profile) {
     if (busy || p === current) return;
@@ -99,6 +90,10 @@ export default function Power() {
           </>
         )}
       </Card>
+
+      {noProfiles ? null : (
+        <SourceProfilesCard profiles={supported} settings={settings} refresh={refresh} />
+      )}
 
       {/* The EC register value used to be shown here, but the mapping now
           lives in per-board profiles in the daemon, so the GUI can't state it

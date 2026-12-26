@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { Toggle } from '@/components/Toggle';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { useAppVersion } from '@/hooks/useAppVersion';
+import { useConnectionStatus, type ConnectionStatus } from '@/hooks/useConnectionStatus';
+import { useDaemonSettings } from '@/hooks/useDaemonSettings';
 import {
   useSettingsStore,
   type HistoryWindow,
@@ -15,19 +16,13 @@ import {
   type PollInterval,
   type TempUnit,
 } from '@/stores/settings';
-import { useTelemetryStore } from '@/stores/telemetry';
+import { useUpdatesStore } from '@/stores/updates';
 
 const LANGS: { value: Language; label: string }[] = [
   { value: 'en', label: 'English' },
   { value: 'ru', label: 'Русский' },
   { value: 'zh', label: '中文' },
 ];
-
-type ConnectionStatus =
-  | { kind: 'disconnected' }
-  | { kind: 'connecting' }
-  | { kind: 'connected'; daemonVersion: [number, number] }
-  | { kind: 'error'; message: string };
 
 const REPO_URL = 'https://github.com/A-mi13/Lecoo-Control-Center';
 
@@ -51,22 +46,10 @@ export default function Settings() {
   const verboseLogging = useSettingsStore((s) => s.verboseLogging);
   const setSetting = useSettingsStore((s) => s.set);
 
-  const setMaxHistory = useTelemetryStore((x) => x.setMaxHistory);
-  const [status, setStatus] = useState<ConnectionStatus>({ kind: 'disconnected' });
+  const status = useConnectionStatus();
+  const { settings: daemon, refresh: refreshDaemon } = useDaemonSettings();
+  const [statsBusy, setStatsBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-
-  // Connection status feed for the Daemon group.
-  useEffect(() => {
-    invoke<ConnectionStatus | null>('get_connection_status')
-      .then((cs) => {
-        if (cs) setStatus(cs);
-      })
-      .catch(() => {});
-    const p = listen<ConnectionStatus>('connection-status', (e) => setStatus(e.payload));
-    return () => {
-      p.then((fn) => fn()).catch(() => {});
-    };
-  }, []);
 
   // Sync settings.launchAtStartup with the real OS state on mount.
   useEffect(() => {
@@ -108,20 +91,6 @@ export default function Settings() {
     setSetting('tempUnit', u);
   }
 
-  async function applyPoll(p: PollInterval) {
-    setSetting('pollIntervalSec', p);
-    try {
-      await invoke('set_poll_interval', { seconds: p });
-    } catch (e) {
-      console.error('set_poll_interval failed', e);
-    }
-  }
-
-  function applyHistory(h: HistoryWindow) {
-    setSetting('historyWindowMin', h);
-    setMaxHistory(h * 60); // assumes 1 Hz poll, good enough until the rate is variable
-  }
-
   async function applyAutostart(enable: boolean) {
     setSetting('launchAtStartup', enable);
     try {
@@ -131,12 +100,15 @@ export default function Settings() {
     }
   }
 
-  async function applyVerbose(enable: boolean) {
-    setSetting('verboseLogging', enable);
+  async function applyUsageStats(enabled: boolean) {
+    setStatsBusy(true);
     try {
-      await invoke('set_log_level', { level: enable ? 'debug' : 'info' });
+      await invoke('set_usage_stats', { enabled });
     } catch (e) {
-      console.error('set_log_level failed', e);
+      flashToast(String(e));
+    } finally {
+      setStatsBusy(false);
+      refreshDaemon();
     }
   }
 
@@ -223,27 +195,25 @@ export default function Settings() {
         <Row label={t('settings.field.launch_at_startup')}>
           <Toggle checked={launchAtStartup} onChange={applyAutostart} />
         </Row>
-        {/* start-minimized and show-tray-icon are stored but not wired to
-            anything yet, so they are disabled rather than left looking
-            functional. See settings.not_implemented. */}
-        <Row label={t('settings.field.start_minimized')} hint={t('settings.not_implemented')}>
+        <Row label={t('settings.field.start_minimized')}>
           <Toggle
             checked={startMinimized}
             onChange={(v) => setSetting('startMinimized', v)}
-            disabled
           />
         </Row>
         <Row label={t('settings.field.close_to_tray')}>
           <Toggle
-            checked={closeToTray}
+            // Without a tray icon there'd be no way to get the window back,
+            // so closing always quits then (see ShellPrefs in Rust).
+            checked={closeToTray && showTrayIcon}
             onChange={(v) => setSetting('closeToTray', v)}
+            disabled={!showTrayIcon}
           />
         </Row>
-        <Row label={t('settings.field.show_tray_icon')} hint={t('settings.not_implemented')}>
+        <Row label={t('settings.field.show_tray_icon')}>
           <Toggle
             checked={showTrayIcon}
             onChange={(v) => setSetting('showTrayIcon', v)}
-            disabled
           />
         </Row>
       </Card>
@@ -257,7 +227,7 @@ export default function Settings() {
               { value: 10 as PollInterval, label: t('settings.poll.10') },
             ]}
             value={pollIntervalSec}
-            onChange={applyPoll}
+            onChange={(v) => setSetting('pollIntervalSec', v)}
             size="sm"
           />
         </Row>
@@ -269,7 +239,7 @@ export default function Settings() {
               { value: 120 as HistoryWindow, label: t('settings.history.120') },
             ]}
             value={historyWindowMin}
-            onChange={applyHistory}
+            onChange={(v) => setSetting('historyWindowMin', v)}
             size="sm"
           />
         </Row>
@@ -296,11 +266,19 @@ export default function Settings() {
           label={t('settings.daemon.pipe')}
           value={t('settings.daemon.endpoint_value')}
         />
+        <Row label={t('settings.field.usage_stats')} hint={t('settings.daemon.usage_stats_hint')}>
+          <Toggle
+            checked={daemon?.telemetryEnabled ?? false}
+            onChange={applyUsageStats}
+            disabled={!daemon || statsBusy}
+            label={t('settings.field.usage_stats')}
+          />
+        </Row>
       </Card>
 
       <Card title={t('settings.diagnostics_group')}>
         <Row label={t('settings.field.verbose_logging')}>
-          <Toggle checked={verboseLogging} onChange={applyVerbose} />
+          <Toggle checked={verboseLogging} onChange={(v) => setSetting('verboseLogging', v)} />
         </Row>
         <p className="text-[11px] font-mono text-mute -mt-1">
           {t('settings.diagnostics.verbose_hint')}
@@ -379,11 +357,11 @@ function Row({
 }) {
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap py-1.5">
-      <span className="flex flex-col">
+      <span className="flex flex-col max-w-[70%]">
         <span className="text-[11px] font-mono uppercase tracking-widest text-mute">
           {label}
         </span>
-        {hint ? <span className="text-[10px] text-mute/70 mt-0.5">{hint}</span> : null}
+        {hint ? <span className="text-[11px] text-mute mt-0.5 leading-snug">{hint}</span> : null}
       </span>
       {children}
     </div>
@@ -403,9 +381,7 @@ function DaemonRow({ label, value }: { label: string; value: string }) {
 
 function formatDaemonVersion(status: ConnectionStatus): string {
   if (status.kind !== 'connected') return '—';
-  const v = status.daemonVersion;
-  if (!Array.isArray(v) || v.length < 2) return '—';
-  return `${v[0]}.${v[1]}`;
+  return status.daemonVersion || '—';
 }
 
 function daemonStatusLabel(status: ConnectionStatus, t: (k: string) => string): string {
@@ -414,6 +390,8 @@ function daemonStatusLabel(status: ConnectionStatus, t: (k: string) => string): 
       return t('connection.connected');
     case 'connecting':
       return t('connection.connecting');
+    case 'unsupported':
+      return t('connection.unsupported');
     case 'error':
       return t('connection.error');
     case 'disconnected':
@@ -422,35 +400,8 @@ function daemonStatusLabel(status: ConnectionStatus, t: (k: string) => string): 
   }
 }
 
-interface UpdateCheck {
-  currentVersion: string;
-  latestVersion: string;
-  updateAvailable: boolean;
-  releaseUrl: string;
-  releaseName: string | null;
-  releaseNotes: string | null;
-  prerelease: boolean;
-}
-
 function UpdateChecker({ t }: { t: (k: string) => string }) {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<UpdateCheck | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  async function check() {
-    if (busy) return;
-    setBusy(true);
-    setErr(null);
-    setResult(null);
-    try {
-      const r = await invoke<UpdateCheck>('check_for_updates');
-      setResult(r);
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { result, busy, error: err, check } = useUpdatesStore();
 
   return (
     <div className="flex flex-col gap-2 mt-2">

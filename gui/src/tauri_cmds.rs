@@ -73,6 +73,18 @@ pub fn set_power_profile(profile: PowerProfileArg) -> Result<(), String> {
     send_one(IpcRequest::SetPowerProfile(profile.into()))
 }
 
+/// Profiles to switch to when the charger is plugged in or pulled out.
+#[tauri::command(async)]
+pub fn set_source_profiles(
+    ac: Option<PowerProfileArg>,
+    battery: Option<PowerProfileArg>,
+) -> Result<(), String> {
+    send_one(IpcRequest::DaemonCommand(DaemonCommand::SetSourceProfiles {
+        ac: ac.map(Into::into),
+        battery: battery.map(Into::into),
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum FanArg {
@@ -94,7 +106,6 @@ impl From<FanArg> for FanIndex {
 pub enum FanModeArg {
     Auto,
     Full,
-    Turbo,
     Custom { pwm: u8 },
 }
 
@@ -103,7 +114,6 @@ impl From<FanModeArg> for FanMode {
         match m {
             FanModeArg::Auto => FanMode::Auto,
             FanModeArg::Full => FanMode::Full,
-            FanModeArg::Turbo => FanMode::Turbo,
             FanModeArg::Custom { pwm } => FanMode::Custom(pwm),
         }
     }
@@ -115,6 +125,13 @@ pub fn set_fan_mode(fan: FanArg, mode: FanModeArg) -> Result<(), String> {
         fan: fan.into(),
         mode: mode.into(),
     })
+}
+
+/// Fans at maximum for a while. The daemon runs the timer and caps it, so the
+/// fans come back down even if this app is gone by then. 0 ends it early.
+#[tauri::command(async)]
+pub fn boost_fans(seconds: u16) -> Result<(), String> {
+    send_one(IpcRequest::BoostFans { seconds })
 }
 
 /// Outcome of a charge-intent apply. `Precondition` is not an error: the daemon
@@ -213,7 +230,7 @@ pub fn set_led_mode(mode: PowerLedModeArg) -> Result<(), String> {
 }
 
 /// What the ring shows while the laptop sleeps. Only stored: the daemon
-/// applies it on the way down.
+/// applies it on the way into standby.
 #[tauri::command(async)]
 pub fn set_led_on_sleep(mode: PowerLedModeArg) -> Result<(), String> {
     send_one(IpcRequest::DaemonCommand(DaemonCommand::SetLedOnSleep(mode.into())))
@@ -447,9 +464,6 @@ mod tests {
     fn fan_and_keyboard_payloads_from_frontend_deserialize() {
         let full: FanModeArg = serde_json::from_str(r#"{"kind":"full"}"#).expect("fan full");
         assert!(matches!(full, FanModeArg::Full));
-
-        let turbo: FanModeArg = serde_json::from_str(r#"{"kind":"turbo"}"#).expect("fan turbo");
-        assert!(matches!(turbo, FanModeArg::Turbo));
 
         let custom: FanModeArg =
             serde_json::from_str(r#"{"kind":"custom","pwm":120}"#).expect("fan custom");

@@ -3,6 +3,8 @@ import UPlotReact from 'uplot-react';
 import type uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import type { TelemetrySample } from '@/stores/telemetry';
+import { toUnit, useTemperature } from '@/hooks/useTemperature';
+import { useResolvedTheme } from '@/hooks/useResolvedTheme';
 
 interface Props {
   samples: TelemetrySample[];
@@ -10,7 +12,14 @@ interface Props {
   height?: number;
 }
 
+/** uPlot draws on a canvas, which can't resolve var(--…) and falls back to black. */
+function cssColor(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
 export function TempChart({ samples, rangeSeconds, height = 200 }: Props) {
+  const { unit } = useTemperature();
+  const theme = useResolvedTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
 
@@ -30,10 +39,10 @@ export function TempChart({ samples, rangeSeconds, height = 200 }: Props) {
     const cutoff = nowSec - rangeSeconds;
     const filtered = samples.filter((s) => s.timestampMs / 1000 >= cutoff);
     const x = filtered.map((s) => s.timestampMs / 1000);
-    const cpu = filtered.map((s) => s.cpuTempC);
-    const sys = filtered.map((s) => s.sysTempC);
+    const cpu = filtered.map((s) => toUnit(s.cpuTempC, unit));
+    const sys = filtered.map((s) => toUnit(s.sysTempC, unit));
     return [x, cpu, sys];
-  }, [samples, rangeSeconds]);
+  }, [samples, rangeSeconds, unit]);
 
   const options = useMemo<uPlot.Options>(
     () => ({
@@ -44,31 +53,33 @@ export function TempChart({ samples, rangeSeconds, height = 200 }: Props) {
       scales: { x: { time: true }, y: { auto: true } },
       axes: [
         {
-          stroke: 'var(--color-mute)',
-          grid: { stroke: 'var(--color-border)', width: 0.5 },
+          stroke: cssColor('--color-mute'),
+          grid: { stroke: cssColor('--color-border'), width: 0.5 },
         },
         {
-          stroke: 'var(--color-mute)',
-          grid: { stroke: 'var(--color-border)', width: 0.5 },
+          stroke: cssColor('--color-mute'),
+          grid: { stroke: cssColor('--color-border'), width: 0.5 },
         },
       ],
       series: [
         {},
         {
           label: 'CPU',
-          stroke: 'var(--color-warn)',
+          stroke: cssColor('--color-warn'),
           width: 2,
           fill: 'rgba(240,136,62,0.18)',
         },
         {
           label: 'System',
-          stroke: 'var(--color-accent)',
+          stroke: cssColor('--color-accent'),
           width: 2,
           fill: 'rgba(88,166,255,0.12)',
         },
       ],
     }),
-    [width, height],
+    // `theme` isn't read here, but cssColor() returns different values after it changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [width, height, theme],
   );
 
   const ready = width > 0 && (data[0]?.length ?? 0) > 0;

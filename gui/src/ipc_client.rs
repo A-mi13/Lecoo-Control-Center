@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use ipc::{ErrorCode, IpcError, IpcRequest, IpcResponse};
 use lecoo_types::ec_types::{BatteryInfo, ChargeIntent, ChargeRange};
+use lecoo_types::metrics::Sample;
 
 use crate::power_status;
 use crate::state::{BatteryView, CapabilitiesView, ChargeState, Telemetry};
 
-/// The gauge moves slowly and costs about 14 EC reads, so it isn't sampled on
-/// every tick.
-const BATTERY_REFRESH: Duration = Duration::from_secs(10);
+/// The gauge moves slowly and costs 15 EC reads, more than the rest of a tick
+/// put together, so it is only sampled now and then.
+const BATTERY_REFRESH: Duration = Duration::from_secs(30);
 
 /// Stable string key for an intent, used to match the daemon's reported state
 /// against the preset list it advertised. Ranges are encoded so two different
@@ -153,6 +154,15 @@ impl IpcClient {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0),
         })
+    }
+
+    /// The daemon's own background sample, at most a minute old. Asks for no
+    /// particular pace, so it costs the EC nothing.
+    pub fn fetch_background_sample(&mut self) -> Result<Option<Sample>> {
+        match self.query(&IpcRequest::GetMetrics { live: None, since: None })? {
+            IpcResponse::Metrics(m) => Ok(m.last),
+            other => Err(anyhow!("unexpected response to GetMetrics: {other:?}")),
+        }
     }
 
     fn read_sensors(&mut self) -> Result<(u8, u8, u16, u16)> {

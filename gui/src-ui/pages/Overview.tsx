@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useTelemetryStore } from '@/stores/telemetry';
+import { useTelemetryStore, type TempRange } from '@/stores/telemetry';
 import { useCapabilitiesStore } from '@/stores/capabilities';
 import { useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { useTemperature } from '@/hooks/useTemperature';
 import { StatTile } from '@/components/StatTile';
 import { TempChart } from '@/components/TempChart';
 import { ProfileSwitcher, type PowerProfile } from '@/components/ProfileSwitcher';
@@ -26,9 +27,12 @@ export default function Overview() {
   const { t } = useTranslation();
   const latest = useTelemetryStore((s) => s.latest);
   const history = useTelemetryStore((s) => s.history);
+  const cpuRange = useTelemetryStore((s) => s.cpuRange);
+  const sysRange = useTelemetryStore((s) => s.sysRange);
   const caps = useCapabilitiesStore((s) => s.caps);
   const { settings } = useDaemonSettings();
   const [profile, setProfile] = useState<PowerProfile | null>(null);
+  const temp = useTemperature();
   const [range, setRange] = useState<RangeKey>('60s');
 
   // Reflect the daemon's actual profile rather than assuming Default.
@@ -36,6 +40,9 @@ export default function Overview() {
     if (!settings) return;
     if (isProfile(settings.powerProfile)) setProfile(settings.powerProfile);
   }, [settings]);
+
+  const rangeNote = (r: TempRange | null) =>
+    r ? t('overview.stat.range', { min: temp.convert(r.min), max: temp.convert(r.max) }) : undefined;
 
   const spark = useMemo(() => history.slice(-SPARK_WINDOW), [history]);
   const cpuSpark = useMemo(() => spark.map((s) => s.cpuTempC), [spark]);
@@ -76,16 +83,18 @@ export default function Overview() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatTile
           label={t('overview.stat.cpu')}
-          value={latest ? Math.round(latest.cpuTempC) : '—'}
-          unit="°C"
+          value={latest ? temp.convert(latest.cpuTempC) : '—'}
+          unit={temp.label}
+          note={rangeNote(cpuRange)}
           history={cpuSpark}
           color="var(--color-warn)"
           variant={latest && latest.cpuTempC >= 85 ? 'warn' : 'default'}
         />
         <StatTile
           label={t('overview.stat.system')}
-          value={latest ? Math.round(latest.sysTempC) : '—'}
-          unit="°C"
+          value={latest ? temp.convert(latest.sysTempC) : '—'}
+          unit={temp.label}
+          note={rangeNote(sysRange)}
           history={sysSpark}
           color="var(--color-accent)"
         />
@@ -127,6 +136,7 @@ export default function Overview() {
           limitMin={latest?.charge.limitMin ?? 0}
           limitMax={latest?.charge.limitMax ?? 0}
           acConnected={latest?.acConnected ?? null}
+          currentMa={latest?.battery?.currentMa ?? null}
           t={t}
         />
       </div>
@@ -174,7 +184,7 @@ function FansSummaryCard({
   cpu: number;
   gpu: number;
 }) {
-  // The Lenovo Legion fans top out around 6000 rpm in our boards.
+  // Scale of the bar only, the fans top out below this.
   const max = 6000;
   const cpuPct = Math.min(100, (cpu / max) * 100);
   const gpuPct = Math.min(100, (gpu / max) * 100);
@@ -211,15 +221,29 @@ interface BatteryCardProps {
   limitMin: number;
   limitMax: number;
   acConnected: boolean | null;
+  /** Gauge current, null when the board has no gauge. */
+  currentMa: number | null;
   t: (key: string) => string;
 }
 
-function BatteryCard({ title, percent, limitMin, limitMax, acConnected, t }: BatteryCardProps) {
+function BatteryCard({
+  title,
+  percent,
+  limitMin,
+  limitMax,
+  acConnected,
+  currentMa,
+  t,
+}: BatteryCardProps) {
   const value = percent ?? 0;
   // (0, 0) is what FlexiCharger reports for "Full capacity" — no limit set.
   const hasLimit = limitMax > 0 && limitMax < 100;
   const atLimit = hasLimit && value >= limitMax;
-  const charging = acConnected === true && !atLimit && value < 100;
+  // The gauge knows. Without one, guess from the adapter and the limit.
+  const charging =
+    currentMa != null
+      ? currentMa > 0
+      : acConnected === true && !atLimit && value < 100;
 
   const barColor = atLimit
     ? 'from-ok to-accent'

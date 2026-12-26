@@ -27,7 +27,8 @@
       "cpu": "CPU temp",
       "system": "System temp",
       "cpu_fan": "CPU fan",
-      "gpu_fan": "GPU fan"
+      "gpu_fan": "GPU fan",
+      "range": "min {{min}} · max {{max}}"
     },
     "chart": {
       "title": "Temperatures",
@@ -86,7 +87,22 @@
       "sonar": "Sonar",
       "toxic": "Toxic"
     },
-    "unsupported": "The LED ring isn't supported on this board ({{board}})."
+    "unsupported": "The LED ring isn't supported on this board ({{board}}).",
+    "mode": {
+      "auto": "Auto",
+      "static": "Static",
+      "animation": "Animation"
+    },
+    "sleep": {
+      "title": "While asleep",
+      "body": "What the ring shows while the laptop sleeps. It always goes dark on shutdown and hibernation.",
+      "off": "Off"
+    },
+    "overheat": {
+      "title": "Overheat alarm",
+      "body": "The ring flashes when the CPU reaches {{temp}}. It only warns: cooling stays with the controller. Checked at least once a minute.",
+      "test": "Test"
+    }
   },
   "fans": {
     "title": "Fans",
@@ -102,11 +118,17 @@
     },
     "description": {
       "auto": "The Embedded Controller picks fan speeds from its built-in thermal table based on the active power profile.",
-      "full": "Override the table — both fans run at 100%. Use it sparingly; the EC will hold this until you switch back to Auto."
+      "full": "Forces the fan to maximum. The controller takes over again when the laptop sleeps or shuts down."
     },
     "unsupported": "Fan control isn't supported on this board ({{board}}).",
-    "curve_disabled_title": "Custom fan curves",
-    "curve_disabled_body": "Custom curves were removed in 0.1.2-beta. Evaluating a curve client-side meant the GUI had to poke the EC every few hundred milliseconds, which on these boards triggers SMIs (DPC latency, audio glitches, FPS drops). A server-side implementation belongs in the upstream daemon, not in the GUI — until then the EC's built-in thermal tables (Auto) are the right answer."
+    "curve_disabled_title": "Why no manual speed",
+    "curve_disabled_body": "Fan speeds are left to the controller on purpose. Following a curve from the app would mean writing to the EC several times a second, which on these boards causes audio glitches and FPS drops, and a fixed speed can overheat the laptop under load. Auto uses the EC's built-in thermal table.",
+    "boost": {
+      "title": "Boost",
+      "body": "Both fans at top speed for a short while, for example to cool down after a game. They return to the selected mode on their own.",
+      "minutes": "{{m}} min",
+      "stop": "Stop"
+    }
   },
   "power": {
     "title": "Power",
@@ -120,6 +142,13 @@
       "silent": "Lowest fans, lower TDP — quiet office work.",
       "default": "Balanced performance and quietness.",
       "performance": "Unlocked TDP, fans ramp up — gaming, compile, render."
+    },
+    "source": {
+      "title": "Switch with the power source",
+      "body": "Applied when you plug in or unplug the charger. A profile you pick by hand stays until the next change.",
+      "ac": "Plugged in",
+      "battery": "On battery",
+      "keep": "Don't change"
     }
   },
   "battery": {
@@ -143,6 +172,30 @@
       "lifespan": "Limit charging to extend battery lifespan.",
       "desk": "Charge to 40–50%. Always plugged in.",
       "hold": "Pause charging and hold the current level."
+    },
+    "custom": {
+      "title": "Custom range",
+      "hint": "Charging starts below the lower value and stops at the upper one.",
+      "from": "From",
+      "to": "To",
+      "apply": "Apply"
+    },
+    "gauge": {
+      "title": "Condition",
+      "health": "Health",
+      "cycles": "Charge cycles",
+      "state": "Now",
+      "charging": "Charging",
+      "discharging": "Discharging",
+      "idle": "Idle",
+      "power": "Power",
+      "until_limit": "Until the limit",
+      "until_empty": "Until empty",
+      "duration": "{{h}} h {{m}} min",
+      "remaining": "Charge left",
+      "full": "Full capacity",
+      "voltage": "Voltage",
+      "cell": "cell"
     }
   },
   "keyboard": {
@@ -166,7 +219,9 @@
     "mismatch_title": "Daemon version mismatch",
     "body": "Lecoo Control Center talks to a Windows service that needs admin rights to drive the EC. If the service is missing or stopped, the GUI is read-only.",
     "mismatch_body": "The installed daemon speaks a different IPC protocol version than this GUI. Reinstall both from the same MSI release so they match.",
-    "retry": "Retry now"
+    "retry": "Retry now",
+    "unsupported_title": "This laptop isn't supported yet",
+    "unsupported_body": "The daemon doesn't know this board's registers, so it refuses to write to its controller. Report the details below upstream to help add support."
   },
   "settings": {
     "appearance": "Appearance",
@@ -187,7 +242,8 @@
       "poll_interval": "Poll interval",
       "history_window": "History window",
       "auto_check_updates": "Auto-check updates",
-      "verbose_logging": "Verbose logging"
+      "verbose_logging": "Verbose logging",
+      "usage_stats": "Anonymous statistics"
     },
     "temp": {
       "celsius": "°C",
@@ -208,7 +264,8 @@
       "version": "Version",
       "gui_version": "GUI version",
       "pipe": "IPC endpoint",
-      "endpoint_value": "lecoo_ctl_daemon"
+      "endpoint_value": "lecoo_ctl_daemon",
+      "usage_stats_hint": "The daemon sends board model, BIOS and CPU, temperatures, applied settings and errors to the original project's author. On by default."
     },
     "updates": {
       "check_button": "Check for updates",
@@ -226,17 +283,17 @@
       "verbose_hint": "Records debug-level traces. Helpful when filing an issue."
     },
     "about": {
-      "tagline": "Open-source control surface for Lenovo Legion / Lecoo machines.",
+      "tagline": "Open-source control center for Lecoo laptops.",
       "license": "MIT",
       "github": "View on GitHub"
-    },
-    "not_implemented": "Not implemented yet"
+    }
   },
   "connection": {
     "disconnected": "Disconnected",
     "connecting": "Connecting…",
     "connected": "Connected",
-    "error": "Error"
+    "error": "Error",
+    "unsupported": "Unsupported board"
   },
   "theme": {
     "label": "Theme",
@@ -249,5 +306,9 @@
   },
   "common": {
     "reading_state": "Reading current state…"
+  },
+  "tray": {
+    "open": "Open window",
+    "quit": "Quit"
   }
 }

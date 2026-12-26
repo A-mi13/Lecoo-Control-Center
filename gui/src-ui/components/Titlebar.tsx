@@ -1,36 +1,12 @@
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { listen } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useAppVersion } from '@/hooks/useAppVersion';
-
-type ConnectionStatus =
-  | { kind: 'disconnected' }
-  | { kind: 'connecting' }
-  | { kind: 'connected'; daemonVersion: [number, number] }
-  | { kind: 'error'; message: string };
+import { useConnectionStatus, type ConnectionStatus } from '@/hooks/useConnectionStatus';
 
 export function Titlebar() {
   const { t } = useTranslation();
   const version = useAppVersion();
-  const [status, setStatus] = useState<ConnectionStatus>({ kind: 'disconnected' });
-
-  useEffect(() => {
-    invoke<ConnectionStatus | null>('get_connection_status')
-      .then((s) => {
-        if (s) setStatus(s);
-      })
-      .catch(() => {});
-
-    const unlistenPromise = listen<ConnectionStatus>('connection-status', (e) => {
-      setStatus(e.payload);
-    });
-
-    return () => {
-      unlistenPromise.then((fn) => fn()).catch(() => {});
-    };
-  }, []);
+  const status = useConnectionStatus();
 
   const w = getCurrentWindow();
 
@@ -157,6 +133,8 @@ function ConnectionPill({
         return { color: 'var(--color-ok)', label: t('connection.connected') };
       case 'connecting':
         return { color: 'var(--color-warn)', label: t('connection.connecting') };
+      case 'unsupported':
+        return { color: 'var(--color-warn)', label: t('connection.unsupported') };
       case 'error':
         return { color: 'var(--color-warn)', label: t('connection.error') };
       case 'disconnected':

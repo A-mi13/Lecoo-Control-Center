@@ -1,0 +1,145 @@
+//! Fans at their maximum duty for a few minutes, then back to the saved mode.
+//!
+//! The timer lives here and not in the client on purpose: closing or crashing
+//! the GUI must not leave the fans running flat out. The boost is never saved,
+//! so a restarted daemon comes up with the user's own mode.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use anyhow::Result;
+use lecoo_types::ec_types::{FanIndex, FanMode};
+
+use crate::ec::{self, EcDevice};
+use crate::handlers;
+
+pub const MAX_SECONDS: u16 = 180;
+
+const FANS: [FanIndex; 2] = [FanIndex::Cpu, FanIndex::Gpu];
+const RESTORE_ATTEMPTS: u32 = 5;
+
+/// Which boost is running. Every start gets its own number, so the timer of a
+/// cancelled one recognises that it's no longer in charge.
+#[derive(Default)]
+struct Boost {
+    last:    u32,
+    running: Option<u32>,
+}
+
+impl Boost {
+    fn start(&mut self) -> u32 {
+        self.last = self.last.wrapping_add(1);
+        self.running = Some(self.last);
+        self.last
+    }
+
+    /// True if there was something to cancel
+    fn cancel(&mut self) -> bool {
+        self.running.take().is_some()
+    }
+
+    /// True if `id` is still the one running, which ends it
+    fn expire(&mut self, id: u32) -> bool {
+        if self.running != Some(id) {
+            return false;
+        }
+        self.running = None;
+        true
+    }
+}
+
+static BOOST: Mutex<Boost> = Mutex::new(Boost { last: 0, running: None });
+
+fn boost() -> MutexGuard<'static, Boost> {
+    BOOST.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Starts a boost or replaces the running one. 0 seconds ends it early
+pub fn run(ec: &'static EcDevice, seconds: u16) -> Result<()> {
+    if seconds == 0 {
+        return if cancel() { apply_saved(ec) } else { Ok(()) };
+    }
+
+    let id = boost().start();
+    for fan in FANS.into_iter().filter(|f| ec.profile.fan(*f).is_some()) {
+        if let Err(e) = ec::apply_fan_mode(ec, &fan, &FanMode::Turbo) {
+            cancel();
+            let _ = apply_saved(ec);
+            return Err(e);
+        }
+    }
+
+    let duration = Duration::from_secs(seconds.min(MAX_SECONDS) as u64);
+    let timer = std::thread::Builder::new().name("fan-boost".into()).spawn(move || {
+        std::thread::sleep(duration);
+        if !boost().expire(id) {
+            return;
+        }
+        for attempt in 1..=RESTORE_ATTEMPTS {
+            match apply_saved(ec) {
+                Ok(()) => return,
+                Err(e) => log::error!("Fan boost not ended, attempt {attempt}/{RESTORE_ATTEMPTS}: {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+    if let Err(e) = timer {
+        cancel();
+        let _ = apply_saved(ec);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Forgets the running boost without touching the fans, the caller sets them.
+/// True if there was one
+pub fn cancel() -> bool {
+    boost().cancel()
+}
+
+/// Tries every fan even if one fails
+pub fn apply_saved(ec: &EcDevice) -> Result<()> {
+    let (cpu, gpu) = handlers::get_state().map(|s| (s.fan_mode_cpu, s.fan_mode_gpu))?;
+    let mut result = Ok(());
+    for (fan, mode) in FANS.into_iter().zip([cpu, gpu]) {
+        if ec.profile.fan(fan).is_some()
+            && let Err(e) = ec::apply_fan_mode(ec, &fan, &mode)
+        {
+            result = Err(e);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Boost;
+
+    #[test]
+    fn a_boost_expires_once() {
+        let mut b = Boost::default();
+        let id = b.start();
+        assert!(b.expire(id));
+        assert!(!b.expire(id));
+        assert!(!b.cancel());
+    }
+
+    /// Otherwise the first timer would cut the second boost short
+    #[test]
+    fn a_restarted_boost_ignores_the_old_timer() {
+        let mut b = Boost::default();
+        let first = b.start();
+        let second = b.start();
+        assert!(!b.expire(first));
+        assert!(b.expire(second));
+    }
+
+    /// The user picked a mode meanwhile, the timer must not override it
+    #[test]
+    fn a_cancelled_boost_does_not_restore_anything() {
+        let mut b = Boost::default();
+        let id = b.start();
+        assert!(b.cancel());
+        assert!(!b.expire(id));
+    }
+}

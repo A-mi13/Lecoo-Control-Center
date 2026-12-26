@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { NavLink } from 'react-router-dom';
+import { useUpdatesStore } from '@/stores/updates';
 
 type IconKind =
   | 'overview'
@@ -18,6 +19,11 @@ interface NavItem {
 
 export function Sidebar() {
   const { t } = useTranslation();
+
+  const update = useUpdatesStore((s) => s.result);
+  const updateNote = update?.updateAvailable
+    ? t('settings.updates.new_available', { v: update.latestVersion })
+    : undefined;
 
   const hardware: NavItem[] = [
     { to: '/fans', icon: 'fans', label: t('nav.fans') },
@@ -44,7 +50,7 @@ export function Sidebar() {
       </nav>
 
       <div className="px-2 py-2 border-t border-border">
-        <NavItemRow to="/settings" icon="settings" label={t('nav.settings')} />
+        <NavItemRow to="/settings" icon="settings" label={t('nav.settings')} badge={updateNote} />
       </div>
     </aside>
   );
@@ -68,11 +74,14 @@ function NavItemRow({
   icon,
   label,
   end,
+  badge,
 }: {
   to: string;
   icon: IconKind;
   label: string;
   end?: boolean;
+  /** Shows a dot with this text as its tooltip. */
+  badge?: string;
 }) {
   return (
     <NavLink
@@ -95,6 +104,14 @@ function NavItemRow({
           )}
           <Icon kind={icon} className="w-4 h-4 shrink-0" />
           <span className="truncate">{label}</span>
+          {badge ? (
+            <span
+              role="status"
+              title={badge}
+              aria-label={badge}
+              className="ml-auto w-2 h-2 rounded-full bg-ok shrink-0"
+            />
+          ) : null}
         </>
       )}
     </NavLink>

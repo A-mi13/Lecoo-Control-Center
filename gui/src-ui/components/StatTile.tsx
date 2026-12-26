@@ -2,6 +2,8 @@ interface StatTileProps {
   label: string;
   value: string | number;
   unit?: string;
+  /** Small line under the value. */
+  note?: string;
   history?: number[];
   variant?: 'default' | 'warn' | 'ok';
   color?: string;
@@ -11,6 +13,7 @@ export function StatTile({
   label,
   value,
   unit,
+  note,
   history,
   variant = 'default',
   color = 'var(--color-accent)',
@@ -36,6 +39,7 @@ export function StatTile({
           <span className="text-sm text-mute font-normal ml-0.5">{unit}</span>
         ) : null}
       </div>
+      {note ? <div className="text-[11px] font-mono text-mute tabular-nums">{note}</div> : null}
       {history && history.length > 1 ? (
         <Sparkline values={history} color={color} />
       ) : null}

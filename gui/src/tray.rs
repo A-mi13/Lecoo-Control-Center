@@ -1,11 +1,14 @@
 use ipc::IpcRequest;
-use lecoo_types::ec_types::{FanIndex, FanMode, PowerProfile};
+use lecoo_types::{
+    ec_types::{FanIndex, FanMode, PowerProfile},
+    metrics::Sample,
+};
 use serde::Deserialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
-use crate::state::{AppState, Telemetry};
+use crate::state::AppState;
 use crate::tauri_cmds;
 
 pub const TRAY_ID: &str = "main-tray";
@@ -179,15 +182,12 @@ pub fn bring_window_to_front(app: &AppHandle) {
 }
 
 /// Update the tray icon's tooltip to reflect the latest telemetry sample.
-/// Called from the poller on each successful read.
-pub fn update_tooltip(app: &AppHandle, telem: &Telemetry) {
+/// Called from the poller, at a slow pace also while the window is hidden.
+pub fn update_tooltip(app: &AppHandle, s: &Sample) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let tip = format!(
-            "Lecoo Control Center\nCPU {}°C · CPU fan {} rpm\nSys {}°C · GPU fan {} rpm",
-            telem.cpu_temp_c.round() as i32,
-            telem.cpu_fan_rpm,
-            telem.sys_temp_c.round() as i32,
-            telem.gpu_fan_rpm,
+            "Lecoo Control Center\nCPU {}°C · {} rpm\nSys {}°C · {} rpm",
+            s.cpu_c, s.cpu_fan_rpm, s.sys_c, s.gpu_fan_rpm,
         );
         let _ = tray.set_tooltip(Some(tip));
     }

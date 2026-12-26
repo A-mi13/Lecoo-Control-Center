@@ -32,6 +32,11 @@ pub enum DaemonCommand {
     SetLedOnSleep(PowerLedMode),
     /// CPU °C that turns on the LED alarm, None turns the feature off
     SetOverheatAlert(Option<u8>),
+    /// Profiles to switch to with the power source, None leaves the current one
+    SetSourceProfiles {
+        ac:      Option<PowerProfile>,
+        battery: Option<PowerProfile>,
+    },
 
     /// Raw byte at an absolute EC address
     Read(u16),
@@ -77,6 +82,12 @@ pub enum IpcRequest {
     SetFanMode {
         fan:  FanIndex,
         mode: FanMode,
+    },
+
+    /// All fans at maximum duty for a while, then back to the saved mode.
+    /// The daemon caps the duration, 0 ends a running boost early
+    BoostFans {
+        seconds: u16,
     },
 
     /// Set keyboard backlight brightness

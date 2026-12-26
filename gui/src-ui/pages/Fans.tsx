@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { useTelemetryStore } from '@/stores/telemetry';
 import { useCapabilitiesStore } from '@/stores/capabilities';
-import { useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { useAdoptSettings, useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { useTemperature } from '@/hooks/useTemperature';
+import { useBoostStore } from '@/stores/boost';
+import { BoostCard } from './fans/BoostCard';
 
 type FanArg = 'Cpu' | 'Gpu';
 type FanMode = 'Auto' | 'Full';
@@ -46,13 +49,12 @@ export default function Fans() {
   const [err, setErr] = useState<{ fan: FanArg; msg: string } | null>(null);
 
   // Seed from the daemon so switching tabs doesn't reset the display to Auto.
-  useEffect(() => {
-    if (busy || !settings) return;
-    const cpu = toPageMode(settings.fanModeCpu);
-    const gpu = toPageMode(settings.fanModeGpu);
+  useAdoptSettings(settings, busy, (s) => {
+    const cpu = toPageMode(s.fanModeCpu);
+    const gpu = toPageMode(s.fanModeGpu);
     if (cpu) setCpuMode(cpu);
     if (gpu) setGpuMode(gpu);
-  }, [settings, busy]);
+  });
 
   async function applyMode(fan: FanArg, m: FanMode) {
     setBusy(true);
@@ -66,6 +68,8 @@ export default function Fans() {
         fan,
         mode: m === 'Full' ? { kind: 'full' } : { kind: 'auto' },
       });
+      // The daemon ends a running boost when a mode is picked
+      useBoostStore.getState().set(null);
     } catch (e) {
       setErr({ fan, msg: String(e) });
       if (fan === 'Cpu') setCpuMode(prev);
@@ -121,6 +125,8 @@ export default function Fans() {
         </div>
       )}
 
+      {noFans ? null : <BoostCard />}
+
       <Card title={t('fans.curve_disabled_title')}>
         <p className="text-sm text-text">{t('fans.curve_disabled_body')}</p>
       </Card>
@@ -141,6 +147,7 @@ interface ColumnProps {
 }
 
 function FanColumn({ name, temp, rpm, tempLabel, mode, onMode, err, t }: ColumnProps) {
+  const { convert, label } = useTemperature();
   return (
     <Card title={`${name} · ${t('fans.mode_title')}`}>
       <div className="grid grid-cols-2 gap-3 mb-4">
@@ -149,8 +156,8 @@ function FanColumn({ name, temp, rpm, tempLabel, mode, onMode, err, t }: ColumnP
             {tempLabel}
           </div>
           <div className="text-2xl font-mono tabular-nums text-text-strong mt-1">
-            {temp != null ? Math.round(temp) : '—'}
-            <span className="text-sm text-mute ml-1">°C</span>
+            {temp != null ? convert(temp) : '—'}
+            <span className="text-sm text-mute ml-1">{label}</span>
           </div>
         </div>
         <div>

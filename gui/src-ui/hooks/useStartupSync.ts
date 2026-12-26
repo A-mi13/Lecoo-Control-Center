@@ -1,46 +1,80 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { useSettingsStore } from '@/stores/settings';
 import { useTelemetryStore } from '@/stores/telemetry';
+import { useUpdatesStore } from '@/stores/updates';
+
+/** Lets the window and the daemon connection come up first. */
+const FIRST_UPDATE_CHECK_MS = 10_000;
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function push(command: string, args: Record<string, unknown>) {
+  invoke(command, args).catch((e) => console.error(`${command} failed`, e));
+}
 
 /**
  * Pushes persisted preferences into the parts of the app that don't read the
- * store themselves: the Rust poller, the logger, and the telemetry history
- * buffer.
+ * store themselves: the Rust poller, the logger, the tray and the telemetry
+ * history buffer.
  *
  * This has to run app-wide. It used to live in the Settings page, so a user who
  * picked a 10 s poll interval and restarted got the 3 s default until they
- * happened to open Settings again.
+ * happened to open Settings again. The effects also follow changes: the
+ * Settings page only writes to the store.
  */
 export function useStartupSync() {
+  const { t, i18n } = useTranslation();
   const pollIntervalSec = useSettingsStore((s) => s.pollIntervalSec);
   const historyWindowMin = useSettingsStore((s) => s.historyWindowMin);
   const verboseLogging = useSettingsStore((s) => s.verboseLogging);
+  const startMinimized = useSettingsStore((s) => s.startMinimized);
   const closeToTray = useSettingsStore((s) => s.closeToTray);
+  const showTrayIcon = useSettingsStore((s) => s.showTrayIcon);
+  const autoCheckUpdates = useSettingsStore((s) => s.autoCheckUpdates);
   const setMaxHistory = useTelemetryStore((s) => s.setMaxHistory);
+  const checkUpdates = useUpdatesStore((s) => s.check);
 
-  // Keep these in sync on change too, not just at startup — the Settings page
-  // only writes to the store, so this is what makes a change take effect.
   useEffect(() => {
-    invoke('set_poll_interval', { seconds: pollIntervalSec }).catch((e) =>
-      console.error('set_poll_interval failed', e),
-    );
+    push('set_poll_interval', { seconds: pollIntervalSec });
   }, [pollIntervalSec]);
 
   useEffect(() => {
-    // Samples arrive at roughly 1 Hz, so minutes × 60 is the sample budget.
-    setMaxHistory(historyWindowMin * 60);
-  }, [historyWindowMin, setMaxHistory]);
+    setMaxHistory(Math.ceil((historyWindowMin * 60) / pollIntervalSec));
+  }, [historyWindowMin, pollIntervalSec, setMaxHistory]);
 
   useEffect(() => {
-    invoke('set_log_level', { level: verboseLogging ? 'debug' : 'info' }).catch((e) =>
-      console.error('set_log_level failed', e),
-    );
+    push('set_log_level', { level: verboseLogging ? 'debug' : 'info' });
   }, [verboseLogging]);
 
   useEffect(() => {
-    invoke('set_close_to_tray', { enabled: closeToTray }).catch((e) =>
-      console.error('set_close_to_tray failed', e),
-    );
-  }, [closeToTray]);
+    push('set_shell_prefs', { prefs: { startMinimized, closeToTray, showTrayIcon } });
+  }, [startMinimized, closeToTray, showTrayIcon]);
+
+  // The tray menu is native, it can't translate itself.
+  useEffect(() => {
+    push('set_tray_labels', {
+      labels: {
+        open: t('tray.open'),
+        quit: t('tray.quit'),
+        profile: t('power.profile_label'),
+        silent: t('overview.profile.silent'),
+        default: t('overview.profile.default'),
+        performance: t('overview.profile.performance'),
+        fans: t('fans.title'),
+        fanAuto: t('fans.mode.auto'),
+        fanFull: t('fans.mode.full'),
+      },
+    });
+  }, [t, i18n.resolvedLanguage]);
+
+  useEffect(() => {
+    if (!autoCheckUpdates) return;
+    const first = setTimeout(checkUpdates, FIRST_UPDATE_CHECK_MS);
+    const repeat = setInterval(checkUpdates, UPDATE_CHECK_INTERVAL_MS);
+    return () => {
+      clearTimeout(first);
+      clearInterval(repeat);
+    };
+  }, [autoCheckUpdates, checkUpdates]);
 }

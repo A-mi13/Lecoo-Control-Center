@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use lecoo_types::metrics::Sample;
 use tauri::{AppHandle, Emitter, Manager, async_runtime};
 
 use crate::ipc_client::{DiscoveryError, IpcClient};
@@ -12,10 +13,9 @@ const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 /// An unsupported board won't become supported on its own, only a new daemon
 /// can change the answer.
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(30);
-/// When the window is hidden we keep the connection alive but skip telemetry
-/// round-trips entirely. This is the upper bound on how long we stay parked
-/// before re-checking the pause flag.
-const PAUSED_CHECK: Duration = Duration::from_secs(5);
+/// Pace while the window is hidden. It only re-reads the sample the daemon
+/// takes once a minute anyway, the EC isn't touched on our behalf.
+const PAUSED_CHECK: Duration = Duration::from_secs(30);
 /// How long the daemon's metrics thread gets to take a fresh sample after
 /// being woken up. It needs a dozen EC reads, a few milliseconds.
 const METRICS_WAKE: Duration = Duration::from_millis(250);
@@ -99,8 +99,17 @@ async fn run(app: AppHandle) {
 
         loop {
             if state.poll_paused.load(Ordering::Relaxed) {
-                // Window is hidden — sit on the connection and wait. A wake
-                // signal (resume/show) will pop us out early.
+                // Window is hidden, only the tray tooltip is left to feed. A
+                // wake signal (resume/show) will pop us out early.
+                match client.fetch_background_sample() {
+                    Ok(Some(s)) => tray::update_tooltip(&app, &s),
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!("background poll failed, will reconnect: {e:#}");
+                        *state.capabilities.write() = None;
+                        break;
+                    }
+                }
                 wait(&state, PAUSED_CHECK).await;
                 stale = true;
                 continue;
@@ -119,7 +128,16 @@ async fn run(app: AppHandle) {
                 Ok(t) => {
                     *state.last_telemetry.write() = Some(t.clone());
                     let _ = app.emit("telemetry", &t);
-                    tray::update_tooltip(&app, &t);
+                    tray::update_tooltip(
+                        &app,
+                        &Sample {
+                            cpu_c: t.cpu_temp_c as u8,
+                            sys_c: t.sys_temp_c as u8,
+                            cpu_fan_rpm: t.cpu_fan_rpm as u16,
+                            gpu_fan_rpm: t.gpu_fan_rpm as u16,
+                            uptime_s: 0,
+                        },
+                    );
                 }
                 Err(e) => {
                     let msg = format!("{e:#}");

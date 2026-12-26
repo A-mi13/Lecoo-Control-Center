@@ -1,30 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-
-type ConnectionStatus =
-  | { kind: 'disconnected' }
-  | { kind: 'connecting' }
-  | { kind: 'connected'; daemonVersion: [number, number] }
-  | { kind: 'error'; message: string };
+import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 
 export function DaemonOverlay() {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<ConnectionStatus>({ kind: 'disconnected' });
+  const status = useConnectionStatus();
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    invoke<ConnectionStatus | null>('get_connection_status')
-      .then((s) => {
-        if (s) setStatus(s);
-      })
-      .catch(() => {});
-    const p = listen<ConnectionStatus>('connection-status', (e) => setStatus(e.payload));
-    return () => {
-      p.then((fn) => fn()).catch(() => {});
-    };
-  }, []);
 
   if (status.kind === 'connected') return null;
 
@@ -35,8 +17,12 @@ export function DaemonOverlay() {
   const isMismatch =
     status.kind === 'error' && /mismatch/i.test(status.message);
 
+  const isUnsupported = status.kind === 'unsupported';
+
   const title = isMismatch
     ? t('daemon_overlay.mismatch_title')
+    : isUnsupported
+      ? t('daemon_overlay.unsupported_title')
     : status.kind === 'error'
       ? t('daemon_overlay.error_title')
       : status.kind === 'connecting'
@@ -45,9 +31,15 @@ export function DaemonOverlay() {
 
   const body = isMismatch
     ? t('daemon_overlay.mismatch_body')
-    : t('daemon_overlay.body');
+    : isUnsupported
+      ? t('daemon_overlay.unsupported_body')
+      : t('daemon_overlay.body');
 
-  const detail = status.kind === 'error' ? status.message : null;
+  const detail = isUnsupported
+    ? `${status.board}${status.chip ? ` · ${status.chip}` : ''}`
+    : status.kind === 'error'
+      ? status.message
+      : null;
 
   async function retry() {
     if (busy) return;
@@ -80,10 +72,13 @@ export function DaemonOverlay() {
           </pre>
         ) : null}
 
-        <div className="text-[11px] font-mono text-mute space-y-1 mb-4">
-          <Step label="1." command="sc query LecooControlDaemon" />
-          <Step label="2." command="sc start LecooControlDaemon" />
-        </div>
+        {/* The service is running fine on an unsupported board */}
+        {isUnsupported ? null : (
+          <div className="text-[11px] font-mono text-mute space-y-1 mb-4">
+            <Step label="1." command="sc query LecooControlDaemon" />
+            <Step label="2." command="sc start LecooControlDaemon" />
+          </div>
+        )}
 
         <div className="flex items-center justify-end gap-2">
           <button

@@ -34,6 +34,7 @@ export interface Capabilities {
   ledBrightness: boolean;
   ledAnimation: boolean;
   batteryLeds: boolean;
+  batteryInfo: boolean;
   chargeSupported: boolean;
   chargeCustomRange: [number, number] | null;
   chargePresets: ChargePreset[];

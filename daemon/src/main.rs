@@ -11,9 +11,11 @@ use std::{
 use crate::handlers::DaemonState;
 
 pub mod ec;
+mod fan_boost;
 mod handlers;
 mod legacy_state;
 mod metrics;
+mod power_source;
 mod services;
 mod telemetry;
 
@@ -100,21 +102,27 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
         match event {
             services::InternalEvent::SystemShuttingDown | services::InternalEvent::SystemHibernating => {
                 let _ = ec::apply_led_mode(ec, &lecoo_types::ec_types::PowerLedMode::Auto);
+                if let Ok(state) = handlers::get_state() {
+                    handlers::release_fans(ec, &state);
+                }
                 read_and_save_state(ec);
             }
 
             services::InternalEvent::SystemSleeping => {
                 if let Ok(state) = handlers::get_state() {
                     let _ = ec::apply_led_mode(ec, &state.led_on_sleep);
+                    handlers::release_fans(ec, &state);
                 }
                 read_and_save_state(ec);
             }
 
             services::InternalEvent::SystemWakingUp => {
                 let _ = handlers::get_state().map(|state| state.restore_state(ec));
+                power_source::sync(ec);
             }
 
             services::InternalEvent::ChargerConnected => {
+                power_source::on_event(ec, true);
                 if let Ok(state) = handlers::get_state() {
                     let desired = state.charge;
                     drop(state);
@@ -130,7 +138,30 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
             }
 
             services::InternalEvent::ChargerDisconnected => {
+                power_source::on_event(ec, false);
                 let _ = ec::apply_battery_leds(ec, false, false);
+            }
+
+            #[cfg(windows)]
+            services::InternalEvent::StandbyEntered => {
+                log::info!("Entering Modern Standby");
+                if let Ok(state) = handlers::get_state() {
+                    if let Err(e) = ec::apply_led_mode(ec, &state.led_on_sleep) {
+                        log::debug!("Sleep LED not applied: {e}");
+                    }
+                    handlers::release_fans(ec, &state);
+                }
+            }
+
+            #[cfg(windows)]
+            services::InternalEvent::StandbyLeft => {
+                log::info!("Leaving Modern Standby");
+                if let Ok(state) = handlers::get_state() {
+                    if let Err(e) = ec::apply_led_mode(ec, &state.led_mode) {
+                        log::debug!("LED not restored after standby: {e}");
+                    }
+                    handlers::restore_fans(ec, &state);
+                }
             }
 
             #[cfg(windows)]
@@ -158,7 +189,8 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     if args.iter().any(|arg| arg == "--service") {
         let _service_worker = services::start(tx_to_core);
-        let _ = rx_in_core.recv();
+        // Not just the first event: a standby or power one can get in ahead
+        while !matches!(rx_in_core.recv(), Ok(services::InternalEvent::Inited) | Err(_)) {}
         thread::sleep(std::time::Duration::from_secs(2));
     } else {
         const MSG: &str = "The daemon has been launched in manual mode! Please, run it as a service. Otherwise, it will not work properly";
@@ -242,6 +274,9 @@ fn main() -> Result<()> {
 
     let _ = EC.set(ec);
     let _ = STATE.set(Mutex::new(daemon_state));
+    if let Some(ec) = EC.get() {
+        power_source::sync(ec);
+    }
 
     // EC lock watchdog. On these boards a stuck port-I/O can sit on the
     // mutex for seconds; once we notice that, log loudly so users can

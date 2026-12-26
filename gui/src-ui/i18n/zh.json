@@ -27,7 +27,8 @@
       "cpu": "CPU 温度",
       "system": "系统温度",
       "cpu_fan": "CPU 风扇",
-      "gpu_fan": "GPU 风扇"
+      "gpu_fan": "GPU 风扇",
+      "range": "最低 {{min}} · 最高 {{max}}"
     },
     "chart": {
       "title": "温度",
@@ -56,7 +57,7 @@
     "subtitle": "电源按键周围的灯环",
     "auto": {
       "title": "自动",
-      "body": "EC 根据系统状态(电源、充电、睡眠)控制 LED。选择 Static 或 Animation 以覆盖。"
+      "body": "EC 根据系统状态(电源、充电、睡眠)控制 LED。选择“静态”或“动画”以覆盖。"
     },
     "static": {
       "title": "静态亮度"
@@ -86,7 +87,22 @@
       "sonar": "声呐",
       "toxic": "毒性"
     },
-    "unsupported": "此主板({{board}})不支持 LED 环。"
+    "unsupported": "此主板({{board}})不支持 LED 环。",
+    "mode": {
+      "auto": "自动",
+      "static": "静态",
+      "animation": "动画"
+    },
+    "sleep": {
+      "title": "睡眠时",
+      "body": "笔记本睡眠时灯环的显示效果。关机和休眠时灯环始终熄灭。",
+      "off": "关闭"
+    },
+    "overheat": {
+      "title": "过热警报",
+      "body": "CPU 达到 {{temp}} 时灯环闪烁。仅作提醒,散热仍由控制器管理。至少每分钟检查一次。",
+      "test": "测试"
+    }
   },
   "fans": {
     "title": "风扇",
@@ -102,11 +118,17 @@
     },
     "description": {
       "auto": "EC 根据激活的电源配置,按内置温控表自动设定风扇转速。",
-      "full": "覆盖温控表——两个风扇都全速运转。请谨慎使用,EC 会一直保持该状态,直到切换回 Auto。"
+      "full": "强制风扇全速运转。睡眠或关机时控制权会交还给控制器。"
     },
     "unsupported": "此主板({{board}})不支持风扇控制。",
-    "curve_disabled_title": "自定义风扇曲线",
-    "curve_disabled_body": "自定义曲线已在 0.1.2-beta 移除。客户端评估曲线意味着 GUI 每数百毫秒就要访问一次 EC,而这些主板会因此触发 SMI(DPC 延迟、声音卡顿、游戏掉帧)。服务端实现属于上游守护进程,在此之前正确做法是使用 EC 自带的温控表(自动模式)。"
+    "curve_disabled_title": "为什么没有手动转速",
+    "curve_disabled_body": "风扇转速特意交由控制器管理。由应用执行曲线需要每秒多次写入 EC,在这些主板上会导致声音卡顿和掉帧;固定转速则可能在高负载下导致过热。“自动”使用 EC 内置的温控表。",
+    "boost": {
+      "title": "强力散热",
+      "body": "两个风扇短时间以最高转速运行,例如在游戏后降温。之后会自动恢复到所选模式。",
+      "minutes": "{{m}} 分钟",
+      "stop": "停止"
+    }
   },
   "power": {
     "title": "电源",
@@ -120,6 +142,13 @@
       "silent": "最低风扇转速,较低 TDP — 安静办公。",
       "default": "性能与静音的平衡。",
       "performance": "解锁 TDP,风扇全速 — 游戏、编译、渲染。"
+    },
+    "source": {
+      "title": "随电源切换",
+      "body": "在接通或断开充电器时应用。手动选择的配置会保持到下次切换。",
+      "ac": "接通电源",
+      "battery": "使用电池",
+      "keep": "不切换"
     }
   },
   "battery": {
@@ -143,6 +172,30 @@
       "lifespan": "限制充电以延长电池寿命。",
       "desk": "充至 40–50%。常接电源。",
       "hold": "暂停充电并保持当前电量。"
+    },
+    "custom": {
+      "title": "自定义范围",
+      "hint": "低于下限时开始充电,达到上限时停止。",
+      "from": "从",
+      "to": "至",
+      "apply": "应用"
+    },
+    "gauge": {
+      "title": "电池状况",
+      "health": "健康度",
+      "cycles": "充电循环",
+      "state": "当前",
+      "charging": "充电中",
+      "discharging": "放电中",
+      "idle": "空闲",
+      "power": "功率",
+      "until_limit": "距上限",
+      "until_empty": "距耗尽",
+      "duration": "{{h}} 小时 {{m}} 分",
+      "remaining": "剩余电量",
+      "full": "满充容量",
+      "voltage": "电压",
+      "cell": "单体"
     }
   },
   "keyboard": {
@@ -166,7 +219,9 @@
     "mismatch_title": "守护进程版本不匹配",
     "body": "Lecoo 控制中心通过需要管理员权限的 Windows 服务与 EC 通信。如果服务未安装或已停止,GUI 仅可读。",
     "mismatch_body": "已安装的守护进程使用的 IPC 协议版本与本 GUI 不同。请使用同一个 MSI 重新安装,以保持版本一致。",
-    "retry": "立即重试"
+    "retry": "立即重试",
+    "unsupported_title": "暂不支持此笔记本",
+    "unsupported_body": "守护进程不了解此主板的寄存器,因此不会写入其控制器。请将以下信息反馈给上游项目,以帮助添加支持。"
   },
   "settings": {
     "appearance": "外观",
@@ -187,7 +242,8 @@
       "poll_interval": "轮询间隔",
       "history_window": "历史窗口",
       "auto_check_updates": "自动检查更新",
-      "verbose_logging": "详细日志"
+      "verbose_logging": "详细日志",
+      "usage_stats": "匿名统计"
     },
     "temp": {
       "celsius": "°C",
@@ -208,7 +264,8 @@
       "version": "版本",
       "gui_version": "GUI 版本",
       "pipe": "IPC 端点",
-      "endpoint_value": "lecoo_ctl_daemon"
+      "endpoint_value": "lecoo_ctl_daemon",
+      "usage_stats_hint": "守护进程会向原项目作者发送主板型号、BIOS、CPU、温度、已应用的设置和错误信息。默认开启。"
     },
     "updates": {
       "check_button": "检查更新",
@@ -226,17 +283,17 @@
       "verbose_hint": "记录 debug 级别的日志。提交 issue 时建议开启。"
     },
     "about": {
-      "tagline": "Lenovo Legion / Lecoo 开源控制中心。",
+      "tagline": "Lecoo 笔记本开源控制中心。",
       "license": "MIT",
       "github": "在 GitHub 上查看"
-    },
-    "not_implemented": "尚未实现"
+    }
   },
   "connection": {
     "disconnected": "未连接",
     "connecting": "连接中…",
     "connected": "已连接",
-    "error": "错误"
+    "error": "错误",
+    "unsupported": "主板不受支持"
   },
   "theme": {
     "label": "主题",
@@ -249,5 +306,9 @@
   },
   "common": {
     "reading_state": "正在读取当前状态…"
+  },
+  "tray": {
+    "open": "打开窗口",
+    "quit": "退出"
   }
 }

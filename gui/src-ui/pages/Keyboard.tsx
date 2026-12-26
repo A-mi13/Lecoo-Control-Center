@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { Slider } from '@/components/Slider';
 import { useCapabilitiesStore } from '@/stores/capabilities';
-import { useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { useAdoptSettings, useDaemonSettings } from '@/hooks/useDaemonSettings';
 
 type Preset = 'Off' | 'Low' | 'Medium' | 'High';
 
@@ -38,17 +38,16 @@ export default function Keyboard() {
 
   // Adopt the daemon's level. A Custom level clears the preset selection and
   // seeds the slider with the real value.
-  useEffect(() => {
-    if (busy || !settings) return;
-    const level = settings.keyboardBacklight;
+  useAdoptSettings(settings, busy, (s) => {
+    const level = s.keyboardBacklight;
     if (isPreset(level)) {
       setPreset(level);
       setCustom(PRESET_LEVELS[level]);
     } else if (level === 'Custom') {
       setPreset(null);
-      setCustom(settings.keyboardCustom ?? 0);
+      setCustom(s.keyboardCustom ?? 0);
     }
-  }, [settings, busy]);
+  });
 
   const previewOpacity = (custom ?? 0) / 255;
 

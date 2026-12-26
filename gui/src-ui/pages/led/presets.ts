@@ -1,4 +1,4 @@
-// Mirrors the named presets in ipc::BreathConfig (daemon/src/ipc/structs.rs).
+// Mirrors BreathConfig::PRESETS in types/src/ec_types/led.rs.
 
 export type Brightness = 'Max25Percent' | 'Max50Percent' | 'Max75Percent' | 'Max100Percent';
 export type Step = 'Slow' | 'Medium' | 'Fast' | 'Instant';

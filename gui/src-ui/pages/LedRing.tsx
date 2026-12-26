@@ -5,7 +5,9 @@ import { Card } from '@/components/Card';
 import { Segment } from '@/components/Segment';
 import { Slider } from '@/components/Slider';
 import { useCapabilitiesStore } from '@/stores/capabilities';
-import { useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { useAdoptSettings, useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { OverheatCard } from './led/OverheatCard';
+import { SleepCard } from './led/SleepCard';
 import {
   BRIGHTNESS_OPTIONS,
   BRIGHTNESS_PCT,
@@ -21,11 +23,7 @@ import {
 
 type Mode = 'Auto' | 'Static' | 'Animation';
 
-const MODE_OPTIONS: { label: string; value: Mode }[] = [
-  { label: 'Auto', value: 'Auto' },
-  { label: 'Static', value: 'Static' },
-  { label: 'Animation', value: 'Animation' },
-];
+const MODES: Mode[] = ['Auto', 'Static', 'Animation'];
 
 const DEFAULT_CONFIG: BreathConfig = PRESETS.smooth;
 
@@ -41,12 +39,10 @@ export default function LedRing() {
 
   // Only offer modes this board can honour. Auto is always available when a
   // ring exists — it just hands control back to the EC.
-  const modeOptions = MODE_OPTIONS.filter(
-    (o) =>
-      o.value === 'Auto' ||
-      (o.value === 'Static' && hasBrightness) ||
-      (o.value === 'Animation' && hasAnimation),
-  );
+  const modeOptions = MODES.filter(
+    (m) =>
+      m === 'Auto' || (m === 'Static' && hasBrightness) || (m === 'Animation' && hasAnimation),
+  ).map((m) => ({ value: m, label: t(`led.mode.${m.toLowerCase()}`) }));
 
   const [mode, setMode] = useState<Mode | null>(null);
   const [staticValue, setStaticValue] = useState(128);
@@ -54,19 +50,13 @@ export default function LedRing() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  // Seed from the daemon. The breath config isn't round-tripped over IPC, so
-  // an Animation mode keeps the local/default config while the mode itself
-  // reflects reality.
-  useEffect(() => {
-    if (busy || !settings) return;
-    const m = settings.ledMode;
-    if (m === 'Auto' || m === 'Static' || m === 'Animation') {
-      setMode(m);
-      if (m === 'Static' && settings.ledStatic != null) {
-        setStaticValue(settings.ledStatic);
-      }
-    }
-  }, [settings, busy]);
+  useAdoptSettings(settings, busy, (s) => {
+    const m = s.ledMode;
+    if (m !== 'Auto' && m !== 'Static' && m !== 'Animation') return;
+    setMode(m);
+    if (s.ledStatic != null) setStaticValue(s.ledStatic);
+    if (s.ledConfig) setConfig(s.ledConfig);
+  });
 
   async function applyMode(m: Mode) {
     setBusy(true);
@@ -101,6 +91,8 @@ export default function LedRing() {
       await invoke('set_led_mode', { mode: { kind: 'custom', value } });
     } catch (e) {
       setErr(String(e));
+    } finally {
+      refresh();
     }
   }
 
@@ -112,6 +104,8 @@ export default function LedRing() {
       await invoke('set_led_mode', { mode: { kind: 'animation', config: next } });
     } catch (e) {
       setErr(String(e));
+    } finally {
+      refresh();
     }
   }
 
@@ -187,6 +181,8 @@ export default function LedRing() {
               <PresetGallery onPick={applyPreset} t={t} />
             </>
           ) : null}
+          <SleepCard settings={settings} refresh={refresh} hasAnimation={hasAnimation} />
+          <OverheatCard settings={settings} refresh={refresh} />
         </>
       )}
 

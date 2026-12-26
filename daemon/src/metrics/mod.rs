@@ -73,6 +73,7 @@ fn run() {
     let ec = crate::EC.get().expect("metrics started before EC");
     let mut overheat = overheat::Overheat::default();
     let mut last: Option<Instant> = None;
+    let mut last_reconcile: Option<Instant> = None;
 
     loop {
         // pace is re-read every round, so a fresh lease shortens the current wait
@@ -86,6 +87,11 @@ fn run() {
         }
         last = Some(now);
 
+        // Nobody is looking and the CPU is idle, let the EC sleep as well
+        if crate::services::in_standby() {
+            continue;
+        }
+
         match sample(ec) {
             Ok(s) => {
                 // log::info!("[DEV] new sample: {:?}", s); // todo: remove later
@@ -97,7 +103,12 @@ fn run() {
             }
             Err(e) => log::debug!("Metrics tick skipped: {e}"),
         }
-        retry_pending_charge(ec);
+        // Not on every tick: at a live pace that would be a few extra EC reads
+        // every second or three, for a condition that changes over minutes
+        if last_reconcile.is_none_or(|t| t.elapsed() >= PASSIVE_TICK) {
+            last_reconcile = Some(now);
+            retry_pending_charge(ec);
+        }
     }
 }
 

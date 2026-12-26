@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { BreathConfig } from '@/pages/led/presets';
 
 export interface DaemonSettings {
   powerProfile: string;
+  /** Profiles to switch to with the power source, null leaves the current one. */
+  profileOnAc: string | null;
+  profileOnBattery: string | null;
   fanModeCpu: string;
   fanModeGpu: string;
   fanDutyCpu: number | null;
@@ -12,6 +16,15 @@ export interface DaemonSettings {
   keyboardCustom: number | null;
   ledMode: string;
   ledStatic: number | null;
+  ledConfig: BreathConfig | null;
+  /** What the ring shows while the laptop sleeps, same three fields. */
+  ledSleepMode: string;
+  ledSleepStatic: number | null;
+  ledSleepConfig: BreathConfig | null;
+  /** CPU °C that turns on the LED alarm, null when it's off. */
+  overheatAlertC: number | null;
+  /** The daemon's anonymous usage statistics. */
+  telemetryEnabled: boolean;
   charge: string;
 }
 
@@ -62,13 +75,44 @@ export function useDaemonSettings(): {
 
     // Re-read after a reconnect: the daemon may have restarted, or restored
     // state on resume, so what we cached could be stale.
-    const unlisten = listen('connection-status', () => refresh());
+    // The tray menu changes the profile and fan mode behind the page's back.
+    const unlisten = [
+      listen('connection-status', () => refresh()),
+      listen('settings-changed', () => refresh()),
+    ];
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
-      unlisten.then((fn) => fn()).catch(() => {});
+      unlisten.forEach((p) => p.then((fn) => fn()).catch(() => {}));
     };
   }, [refresh]);
 
   return { settings, refresh };
+}
+
+/**
+ * Calls `adopt` once for every *new* settings snapshot.
+ *
+ * An effect that also depends on `busy` re-runs when an apply finishes. Without
+ * the identity check it would adopt the snapshot fetched before that apply and
+ * snap the control back to the old value. A snapshot landing mid-apply is
+ * skipped as well, it may predate the change: the refresh() issued after the
+ * apply brings the authoritative state.
+ */
+export function useAdoptSettings(
+  settings: DaemonSettings | null,
+  busy: boolean,
+  adopt: (s: DaemonSettings) => void,
+) {
+  const seen = useRef<DaemonSettings | null>(null);
+  const latest = useRef(adopt);
+  useEffect(() => {
+    latest.current = adopt;
+  });
+
+  useEffect(() => {
+    if (!settings || settings === seen.current) return;
+    seen.current = settings;
+    if (!busy) latest.current(settings);
+  }, [settings, busy]);
 }

@@ -19,6 +19,10 @@ pub struct CurrentSettings {
     /// CPU temperature that turns on the LED alarm. None = feature off
     pub overheat_alert_c:    Option<u8>,
     pub power_profile:       PowerProfile,
+    /// Switch to this profile when the charger is plugged in. None = leave it
+    pub profile_on_ac:       Option<PowerProfile>,
+    /// Same for running on battery
+    pub profile_on_battery:  Option<PowerProfile>,
     pub charge:              ChargeIntent,
     pub fan_mode_cpu:        FanMode,
     pub fan_mode_gpu:        FanMode,
@@ -38,6 +42,8 @@ impl Default for CurrentSettings {
             led_on_sleep:        PowerLedMode::Animation(BreathConfig::SLEEP),
             overheat_alert_c:    None,
             power_profile:       PowerProfile::Default,
+            profile_on_ac:       None,
+            profile_on_battery:  None,
             charge:              ChargeIntent::Full,
             fan_mode_cpu:        FanMode::Auto,
             fan_mode_gpu:        FanMode::Auto,

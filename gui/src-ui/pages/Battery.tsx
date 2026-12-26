@@ -4,6 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
 import { useTelemetryStore } from '@/stores/telemetry';
 import { useCapabilitiesStore, type ChargePreset } from '@/stores/capabilities';
+import { CustomRange } from './battery/CustomRange';
+import { GaugeCard } from './battery/GaugeCard';
 
 type ApplyOutcome =
   | { kind: 'applied' }
@@ -13,6 +15,12 @@ type ApplyOutcome =
 function pctLabel(p: ChargePreset): string {
   if (p.range) return `${p.range[0]}–${p.range[1]}%`;
   return p.key === 'full' ? '100%' : '';
+}
+
+/** Same key format as intent_key() in gui/src/ipc_client.rs. */
+export function rangeFromKey(key: string | null): [number, number] | null {
+  const m = key?.match(/^preserve:(\d+)-(\d+)$/);
+  return m ? [Number(m[1]), Number(m[2])] : null;
 }
 
 export default function Battery() {
@@ -44,16 +52,17 @@ export default function Battery() {
     if (!pending) setNote(null);
   }, [pending]);
 
-  async function apply(preset: ChargePreset) {
-    if (busy || preset.key === current) return;
+  const bounds = caps?.chargeCustomRange ?? null;
+  const customActive = presets.some((p) => p.key === current) ? null : rangeFromKey(current);
+
+  async function apply(key: string, command: string, args: Record<string, unknown>) {
+    if (busy || key === current) return;
     setBusy(true);
-    setInFlight(preset.key);
+    setInFlight(key);
     setErr(null);
     setNote(null);
     try {
-      const outcome = await invoke<ApplyOutcome>('set_charge_intent', {
-        key: preset.key,
-      });
+      const outcome = await invoke<ApplyOutcome>(command, args);
       if (outcome.kind === 'pending') setNote(outcome.reason);
     } catch (e) {
       setErr(String(e));
@@ -107,7 +116,7 @@ export default function Battery() {
                 <button
                   key={preset.key}
                   type="button"
-                  onClick={() => apply(preset)}
+                  onClick={() => apply(preset.key, 'set_charge_intent', { key: preset.key })}
                   disabled={busy}
                   className={
                     'flex justify-between items-center px-3 py-2.5 rounded-md border text-sm transition disabled:opacity-50 ' +
@@ -132,6 +141,16 @@ export default function Battery() {
                 </button>
               );
             })}
+            {bounds ? (
+              <CustomRange
+                bounds={bounds}
+                active={customActive}
+                busy={busy}
+                onApply={(min, max) =>
+                  apply(`preserve:${min}-${max}`, 'set_charge_range', { min, max })
+                }
+              />
+            ) : null}
           </div>
         )}
 
@@ -142,6 +161,8 @@ export default function Battery() {
         ) : null}
         {err ? <p className="text-xs text-warn font-mono mt-3">{err}</p> : null}
       </Card>
+
+      {latest?.battery ? <GaugeCard gauge={latest.battery} /> : null}
     </div>
   );
 }

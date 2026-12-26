@@ -39,10 +39,9 @@ impl DaemonState for CurrentSettings {
                 // Not JSON: most likely the bincode file of a pre-0.6 daemon
                 Err(json_err) => match crate::legacy_state::decode_v2(&bytes) {
                     Some(state) => {
+                        // The file itself is left alone until the next regular
+                        // save, so rolling back right away still works
                         log::info!("Migrated settings from the pre-0.6 state file");
-                        if let Err(e) = state.save() {
-                            log::warn!("Could not rewrite the migrated state file: {e}");
-                        }
                         Ok(state)
                     }
                     None => Err(json_err).context("Failed to parse state file"),
@@ -61,6 +60,8 @@ impl DaemonState for CurrentSettings {
 
     fn restore_state(&self, ec: &EcDevice) -> Result<()> {
         let mut errors: Vec<String> = Vec::new();
+        // The saved fan modes are about to be written, a boost is over
+        crate::fan_boost::cancel();
 
         let step = |name: &str, result: Result<()>, errors: &mut Vec<String>| {
             if let Err(e) = result {
@@ -98,6 +99,37 @@ impl DaemonState for CurrentSettings {
     }
 }
 
+const FANS: [FanIndex; 2] = [FanIndex::Cpu, FanIndex::Gpu];
+
+/// Gives forced fans back to the EC's own thermal table, for whenever nobody is
+/// left to supervise a fixed duty: standby, power-off, the daemon stopping.
+/// The saved mode is not touched, so it comes back with `restore_fans`.
+pub fn release_fans(ec: &EcDevice, state: &CurrentSettings) {
+    // A boost forces them whatever the saved mode says
+    let boosted = crate::fan_boost::cancel();
+    for (fan, mode) in FANS.into_iter().zip([state.fan_mode_cpu, state.fan_mode_gpu]) {
+        if (boosted || mode != FanMode::Auto)
+            && ec.profile.fan(fan).is_some()
+            && let Err(e) = ec::apply_fan_mode(ec, &fan, &FanMode::Auto)
+        {
+            log::warn!("Could not return the {fan:?} fan to the EC: {e}");
+        }
+    }
+}
+
+/// Undoes `release_fans`. Fans on Auto need no write
+#[cfg(windows)]
+pub fn restore_fans(ec: &EcDevice, state: &CurrentSettings) {
+    for (fan, mode) in FANS.into_iter().zip([state.fan_mode_cpu, state.fan_mode_gpu]) {
+        if mode != FanMode::Auto
+            && ec.profile.fan(fan).is_some()
+            && let Err(e) = ec::apply_fan_mode(ec, &fan, &mode)
+        {
+            log::warn!("Could not restore the {fan:?} fan mode: {e}");
+        }
+    }
+}
+
 pub fn do_work(req: &IpcRequest) -> IpcResponse {
     if let Some(info) = crate::UNSUPPORTED.get() {
         return IpcResponse::Error(IpcError::new(ErrorCode::UnsupportedHardware, "", Some(info.clone())));
@@ -129,6 +161,7 @@ pub fn do_work(req: &IpcRequest) -> IpcResponse {
         // SETTERS:
         IpcRequest::SetPowerProfile(profile) => set_power_profile(ec, profile),
         IpcRequest::SetFanMode { fan, mode } => set_fan_mode(ec, fan, mode),
+        IpcRequest::BoostFans { seconds } => boost_fans(ec, *seconds),
         IpcRequest::SetKeyboardBacklight(level) => set_keyboard_backlight(ec, level),
         IpcRequest::SetLedMode(mode) => set_led_mode(ec, mode),
         IpcRequest::FlashLed { effect, duration_ms } => flash_led(ec, effect, *duration_ms),
@@ -192,6 +225,15 @@ fn process_daemon_command(ec: &EcDevice, command: &DaemonCommand) -> Result<IpcR
             let mut state = get_state()?;
             state.overheat_alert_c = *c;
             let _ = state.save();
+            Ok(IpcResponse::Success)
+        }
+        DaemonCommand::SetSourceProfiles { ac, battery } => {
+            let mut state = get_state()?;
+            state.profile_on_ac = *ac;
+            state.profile_on_battery = *battery;
+            let _ = state.save();
+            drop(state);
+            crate::power_source::apply_now(ec);
             Ok(IpcResponse::Success)
         }
         DaemonCommand::SetLedOnSleep(mode) => {
@@ -368,6 +410,24 @@ fn set_fan_mode(ec: &EcDevice, fan: &FanIndex, mode: &FanMode) -> Result<IpcResp
         FanIndex::Gpu => state.fan_mode_gpu = *mode,
     }
     let _ = state.save();
+    drop(state);
+
+    // Picking a mode ends a boost, and the other fan has to come down as well
+    if crate::fan_boost::cancel() {
+        crate::fan_boost::apply_saved(ec)?;
+    }
+    Ok(IpcResponse::Success)
+}
+
+fn boost_fans(ec: &'static EcDevice, seconds: u16) -> Result<IpcResponse> {
+    if ec.profile.fans.is_empty() {
+        return Ok(IpcResponse::Error(IpcError::new(
+            ErrorCode::UnsupportedHardware,
+            format!("Board {} has no fan control", ec.profile.id),
+            None,
+        )));
+    }
+    crate::fan_boost::run(ec, seconds)?;
     Ok(IpcResponse::Success)
 }
 

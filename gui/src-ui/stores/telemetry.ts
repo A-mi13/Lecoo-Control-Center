@@ -12,19 +12,50 @@ export interface ChargeState {
   pending: string | null;
 }
 
+/** Battery gauge readings. Mirrors BatteryView in gui/src/state.rs. */
+export interface BatteryGauge {
+  healthPct: number | null;
+  cycles: number;
+  designMah: number;
+  fullMah: number;
+  remainingMah: number;
+  fullWh: number;
+  remainingWh: number;
+  voltageMv: number;
+  cellMv: number | null;
+  /** Negative while discharging, 0 when idle. */
+  currentMa: number;
+  powerW: number;
+  /** Until empty, or until the charge limit while charging. */
+  etaMin: number | null;
+}
+
 export interface TelemetrySample {
   cpuTempC: number;
   sysTempC: number;
   cpuFanRpm: number;
   gpuFanRpm: number;
   batteryPercent: number;
+  /** null on boards without a gauge. */
+  battery: BatteryGauge | null;
   charge: ChargeState;
   /** null when Windows couldn't tell us — fall back to "unknown". */
   acConnected: boolean | null;
   timestampMs: number;
 }
 
+/** Extremes since the app was started. */
+export interface TempRange {
+  min: number;
+  max: number;
+}
+
+const widen = (r: TempRange | null, v: number): TempRange =>
+  r ? { min: Math.min(r.min, v), max: Math.max(r.max, v) } : { min: v, max: v };
+
 interface TelemetryState {
+  cpuRange: TempRange | null;
+  sysRange: TempRange | null;
   latest: TelemetrySample | null;
   history: TelemetrySample[];
   maxHistory: number;
@@ -32,10 +63,12 @@ interface TelemetryState {
   setMaxHistory: (n: number) => void;
 }
 
-// 30 min @ 1 Hz is enough for the longest range pill on the Overview chart.
+// Replaced by useStartupSync once the real window and poll interval are known.
 const DEFAULT_MAX_HISTORY = 1800;
 
 export const useTelemetryStore = create<TelemetryState>((set) => ({
+  cpuRange: null,
+  sysRange: null,
   latest: null,
   history: [],
   maxHistory: DEFAULT_MAX_HISTORY,
@@ -44,7 +77,12 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
       const next = state.history.length >= state.maxHistory
         ? [...state.history.slice(state.history.length - state.maxHistory + 1), s]
         : [...state.history, s];
-      return { latest: s, history: next };
+      return {
+        latest: s,
+        history: next,
+        cpuRange: widen(state.cpuRange, s.cpuTempC),
+        sysRange: widen(state.sysRange, s.sysTempC),
+      };
     }),
   setMaxHistory: (n) => set({ maxHistory: Math.max(60, n) }),
 }));

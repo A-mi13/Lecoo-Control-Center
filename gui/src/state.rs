@@ -95,6 +95,9 @@ pub struct ChargeState {
 pub struct SettingsView {
     /// "Silent" | "Default" | "Performance".
     pub power_profile: String,
+    /// Profiles to switch to with the power source, None leaves the current one.
+    pub profile_on_ac: Option<String>,
+    pub profile_on_battery: Option<String>,
     /// "Auto" | "Full" | "Turbo" | "Custom".
     pub fan_mode_cpu: String,
     pub fan_mode_gpu: String,
@@ -158,6 +161,8 @@ impl From<&CurrentSettings> for SettingsView {
 
         Self {
             power_profile: s.power_profile.to_string(),
+            profile_on_ac: s.profile_on_ac.map(|p| p.to_string()),
+            profile_on_battery: s.profile_on_battery.map(|p| p.to_string()),
             fan_mode_cpu,
             fan_mode_gpu,
             fan_duty_cpu,

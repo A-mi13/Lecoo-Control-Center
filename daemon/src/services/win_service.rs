@@ -20,7 +20,7 @@ use windows_service::{
 use winreg::RegKey;
 use winreg::enums::*;
 
-use crate::services::InternalEvent;
+use crate::services::{InternalEvent, win_standby};
 
 const SERVICE_NAME: &str = "LecooControlDaemon";
 static EVENT_SENDER: OnceLock<Sender<InternalEvent>> = OnceLock::new();
@@ -109,23 +109,22 @@ fn my_service_main(_arguments: Vec<std::ffi::OsString>) {
                 ServiceControl::PowerEvent(power_event) => {
                     match power_event {
                         PowerEventParam::PowerStatusChange => {
-                            let mut status = SystemPowerStatus::default();
-                            unsafe {
-                                if GetSystemPowerStatus(&mut status) != 0 {
-                                    let event = if status.ac_line_status == 1 {
-                                        InternalEvent::ChargerConnected
-                                    } else {
-                                        InternalEvent::ChargerDisconnected
-                                    };
-                                    let _ = tx.send(event);
-                                }
+                            if let Some(ac) = ac_online() {
+                                let _ = tx.send(if ac {
+                                    InternalEvent::ChargerConnected
+                                } else {
+                                    InternalEvent::ChargerDisconnected
+                                });
                             }
                         }
 
                         PowerEventParam::Suspend => {
-                            // INFO: The Lecoo Pro 14's sleep state (s2idle) is not functional, it's broken, but Fast Boot is considered suspended for the service.
-                            // Treat as shutdown since we can't actually enter a proper sleep state.
-                            let _ = tx.send(InternalEvent::SystemHibernating);
+                            // Fast Startup and hibernation, the LED must not stay on through those.
+                            // In Modern Standby it's not a power-off yet: win_standby follows up
+                            // with SystemHibernating if the laptop dozes off for real
+                            if !win_standby::in_standby() {
+                                let _ = tx.send(InternalEvent::SystemHibernating);
+                            }
                         }
 
                         PowerEventParam::ResumeAutomatic | PowerEventParam::ResumeSuspend => {
@@ -155,6 +154,7 @@ fn my_service_main(_arguments: Vec<std::ffi::OsString>) {
         process_id:        None,
     };
     status_handle.set_service_status(next_status).unwrap();
+    win_standby::watch(tx_init.clone());
     tx_init.send(InternalEvent::Inited).unwrap();
 
     let _ = rx_to_stop.recv();
@@ -184,6 +184,19 @@ struct SystemPowerStatus {
     system_status_flag:     u8,
     battery_life_time:      u32,
     battery_full_life_time: u32,
+}
+
+/// None if Windows can't tell, which it reports as 255
+pub fn ac_online() -> Option<bool> {
+    let mut status = SystemPowerStatus::default();
+    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+        return None;
+    }
+    match status.ac_line_status {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
 unsafe extern "system" {
