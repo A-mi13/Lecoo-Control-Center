@@ -1,4 +1,8 @@
-use std::time::Duration;
+use std::{
+    io::Write,
+    sync::atomic::{AtomicU8, Ordering},
+    time::Duration,
+};
 
 use crate::{
     ec::{self, EcDevice},
@@ -13,6 +17,19 @@ const STATE_PATH: &str = "C:\\ProgramData\\LecooControl\\daemon_state.bin";
 #[cfg(not(windows))]
 const STATE_PATH: &str = "/var/lib/lecoo-control/daemon_state.bin";
 
+/// Older daemons took any duty, a stopped fan included. Such a mode can't be
+/// applied any more, so it must not stay in the settings either: the EC would
+/// keep running at it while everybody believes something else.
+fn without_unsafe_fans(mut state: CurrentSettings) -> CurrentSettings {
+    for mode in [&mut state.fan_mode_cpu, &mut state.fan_mode_gpu] {
+        if matches!(mode, FanMode::Custom(duty) if *duty < ec::MIN_CUSTOM_DUTY) {
+            log::warn!("Saved fan mode {mode:?} is below the safe minimum, using Auto");
+            *mode = FanMode::Auto;
+        }
+    }
+    state
+}
+
 pub trait DaemonState: Sized {
     fn load() -> Result<Self>;
     fn load_or_default() -> Self;
@@ -26,7 +43,11 @@ impl DaemonState for CurrentSettings {
         std::fs::create_dir_all(dir)?;
 
         let tmp = format!("{STATE_PATH}.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&serde_json::to_vec_pretty(self)?)?;
+        // Without it a power cut can leave the renamed file empty
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&tmp, STATE_PATH)?;
 
         Ok(())
@@ -37,7 +58,7 @@ impl DaemonState for CurrentSettings {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(state) => Ok(state),
                 // Not JSON: most likely the bincode file of a pre-0.6 daemon
-                Err(json_err) => match crate::legacy_state::decode_v2(&bytes) {
+                Err(json_err) => match crate::legacy_state::decode(&bytes) {
                     Some(state) => {
                         // The file itself is left alone until the next regular
                         // save, so rolling back right away still works
@@ -55,6 +76,7 @@ impl DaemonState for CurrentSettings {
     fn load_or_default() -> Self {
         Self::load()
             .map_err(|err| log::error!("Load state error: {}", err))
+            .map(without_unsafe_fans)
             .unwrap_or_default()
     }
 
@@ -79,11 +101,7 @@ impl DaemonState for CurrentSettings {
         if ec.profile.power.is_some() {
             step("power", ec::apply_power_profile(ec, &self.power_profile).map(|_| ()), &mut errors);
         }
-        for (index, mode) in [(FanIndex::Cpu, &self.fan_mode_cpu), (FanIndex::Gpu, &self.fan_mode_gpu)] {
-            if ec.profile.fan(index).is_some() {
-                step("fan", ec::apply_fan_mode(ec, &index, mode), &mut errors);
-            }
-        }
+        step("fan", crate::fan_boost::apply_saved(ec, self), &mut errors);
         if !matches!(ec.profile.charge, ec::ChargeOps::None) {
             match ec::reconcile(ec, &self.charge) {
                 Ok(Some(reason)) => log::info!("charge pending: {reason}"),
@@ -107,12 +125,49 @@ pub fn persist(state: &CurrentSettings) {
     }
 }
 
+/// Rounds of `adopt_hardware_state` to sit out, 0 = not suspended
+static SUSPENDED: AtomicU8 = AtomicU8::new(0);
+/// Resuming takes seconds. If that many rounds go by without the resume event,
+/// the suspend was called off
+const SUSPEND_ROUNDS: u8 = 20;
+
+/// From going down until `resumed` the EC may have lost its registers. What it
+/// holds then are firmware defaults, not something the user has picked.
+pub fn suspending() {
+    SUSPENDED.store(SUSPEND_ROUNDS, Ordering::Relaxed);
+}
+
+pub fn resumed() {
+    SUSPENDED.store(0, Ordering::Relaxed);
+}
+
+fn skip_while_suspended(ec: &EcDevice) -> bool {
+    match SUSPENDED.load(Ordering::Relaxed) {
+        0 => false,
+        1 => {
+            resumed();
+            log::info!("Still running after a suspend notice, restoring the settings");
+            if let Ok(state) = get_state() {
+                let _ = state.restore_state(ec);
+            }
+            false
+        }
+        left => {
+            SUSPENDED.store(left - 1, Ordering::Relaxed);
+            true
+        }
+    }
+}
+
 /// Picks up what was changed past the daemon: the keyboard backlight and power
 /// profile hotkeys go straight to the EC.
 ///
 /// The state stays locked over the reads. A setter writes the EC first and the
 /// state second, so whatever is read here, the setter gets the last word.
 pub fn adopt_hardware_state(ec: &EcDevice) {
+    if skip_while_suspended(ec) {
+        return;
+    }
     let Ok(mut state) = get_state() else { return };
     let before = (state.keyboard_backlight, state.power_profile);
 
@@ -134,33 +189,42 @@ pub fn adopt_hardware_state(ec: &EcDevice) {
 
 const FANS: [FanIndex; 2] = [FanIndex::Cpu, FanIndex::Gpu];
 
-/// Gives forced fans back to the EC's own thermal table, for whenever nobody is
-/// left to supervise a fixed duty: standby, power-off, the daemon stopping.
-/// The saved mode is not touched, so it comes back with `restore_fans`.
-pub fn release_fans(ec: &EcDevice, state: &CurrentSettings) {
-    // A boost forces them whatever the saved mode says
-    let boosted = crate::fan_boost::cancel();
-    for (fan, mode) in FANS.into_iter().zip([state.fan_mode_cpu, state.fan_mode_gpu]) {
-        if (boosted || mode != FanMode::Auto)
-            && ec.profile.fan(fan).is_some()
-            && let Err(e) = ec::apply_fan_mode(ec, &fan, &FanMode::Auto)
-        {
+/// Gives the fans back to the EC's own thermal table, for whenever nobody is
+/// left to supervise them: standby, power-off, the daemon stopping. Written
+/// unconditionally, two bytes are cheaper than being wrong about their state.
+/// The saved mode is not touched, `fan_boost::apply_saved` brings it back.
+pub fn release_fans(ec: &EcDevice) {
+    crate::fan_boost::cancel();
+    for fan in FANS.into_iter().filter(|f| ec.profile.fan(*f).is_some()) {
+        if let Err(e) = ec::apply_fan_mode(ec, &fan, &FanMode::Auto) {
             log::warn!("Could not return the {fan:?} fan to the EC: {e}");
         }
     }
 }
 
-/// Undoes `release_fans`. Fans on Auto need no write
-#[cfg(windows)]
-pub fn restore_fans(ec: &EcDevice, state: &CurrentSettings) {
-    for (fan, mode) in FANS.into_iter().zip([state.fan_mode_cpu, state.fan_mode_gpu]) {
-        if mode != FanMode::Auto
-            && ec.profile.fan(fan).is_some()
-            && let Err(e) = ec::apply_fan_mode(ec, &fan, &mode)
-        {
-            log::warn!("Could not restore the {fan:?} fan mode: {e}");
+/// A fixed duty doesn't follow the temperature. If the CPU gets this hot with
+/// one, the EC takes over for good: the setting has just proven to be too low.
+const CUSTOM_FAN_LIMIT_C: u8 = 95;
+
+pub fn guard_custom_fans(ec: &EcDevice, cpu_c: u8) {
+    if cpu_c < CUSTOM_FAN_LIMIT_C {
+        return;
+    }
+    let Ok(mut guard) = get_state() else { return };
+    let state = &mut *guard;
+    if ![state.fan_mode_cpu, state.fan_mode_gpu].iter().any(|m| matches!(m, FanMode::Custom(_))) {
+        return;
+    }
+    log::warn!("CPU at {cpu_c} °C on a fixed fan speed, switching the fans to Auto");
+    for mode in [&mut state.fan_mode_cpu, &mut state.fan_mode_gpu] {
+        if matches!(mode, FanMode::Custom(_)) {
+            *mode = FanMode::Auto;
         }
     }
+    if let Err(e) = crate::fan_boost::apply_saved(ec, state) {
+        log::error!("Fans not switched to Auto: {e}");
+    }
+    persist(state);
 }
 
 pub fn do_work(req: &IpcRequest) -> IpcResponse {
@@ -420,14 +484,14 @@ fn get_temperatures(ec: &EcDevice) -> Result<IpcResponse> {
 
 #[inline]
 pub fn get_state() -> Result<std::sync::MutexGuard<'static, CurrentSettings>> {
-    crate::STATE
-        .get()
-        .ok_or_else(|| anyhow!("State not initialized. How did you get here?"))?
-        // Blocking on purpose: with `try_lock` a setter that raced the metrics
-        // tick had already written the EC, then failed to record it and
-        // reported an error for a change that did happen.
-        .lock()
-        .map_err(|_| anyhow!("State lock poisoned"))
+    let state = crate::STATE.get().ok_or_else(|| anyhow!("State not initialized. How did you get here?"))?;
+    // Blocking on purpose: with `try_lock` a setter that raced the metrics
+    // tick had already written the EC, then failed to record it and
+    // reported an error for a change that did happen.
+    //
+    // A panic elsewhere must not cost us the lock either, handing the fans
+    // back on shutdown depends on it. The settings are plain values
+    Ok(state.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
 fn set_keyboard_backlight(ec: &EcDevice, level: &KeyboardBacklightLevel) -> Result<IpcResponse> {
@@ -439,18 +503,17 @@ fn set_keyboard_backlight(ec: &EcDevice, level: &KeyboardBacklightLevel) -> Resu
 }
 
 fn set_fan_mode(ec: &EcDevice, fan: &FanIndex, mode: &FanMode) -> Result<IpcResponse> {
-    ec::apply_fan_mode(ec, fan, mode)?;
     let mut state = get_state()?;
+    ec::apply_fan_mode(ec, fan, mode)?;
     match fan {
         FanIndex::Cpu => state.fan_mode_cpu = *mode,
         FanIndex::Gpu => state.fan_mode_gpu = *mode,
     }
     persist(&state);
-    drop(state);
 
     // Picking a mode ends a boost, and the other fan has to come down as well
     if crate::fan_boost::cancel() {
-        crate::fan_boost::apply_saved(ec)?;
+        crate::fan_boost::apply_saved(ec, &state)?;
     }
     Ok(IpcResponse::Success)
 }
@@ -487,4 +550,20 @@ fn flash_led(ec: &'static EcDevice, effect: &BreathConfig, duration_ms: u16) -> 
     let restore = get_state()?.led_mode;
     ec::flash_led(ec, *effect, Duration::from_millis(duration_ms as u64), restore)?;
     Ok(IpcResponse::Success)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_duty_below_the_minimum_becomes_auto() {
+        let state = without_unsafe_fans(CurrentSettings {
+            fan_mode_cpu: FanMode::Custom(30),
+            fan_mode_gpu: FanMode::Custom(120),
+            ..CurrentSettings::default()
+        });
+        assert_eq!(state.fan_mode_cpu, FanMode::Auto);
+        assert_eq!(state.fan_mode_gpu, FanMode::Custom(120));
+    }
 }

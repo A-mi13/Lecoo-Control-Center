@@ -64,7 +64,10 @@ was ever published.
 - **The old daemon kept running for up to half a minute after its service was
   stopped**, next to the new one during an update. It now exits at once, and a
   new daemon waits for the previous one before it touches the EC.
-- A fixed fan speed below what the EC uses at idle, zero included, is refused.
+- A fixed fan speed below what the EC uses at idle, zero included, is refused,
+  and one saved by an older version turns into Auto. With any fixed speed the EC
+  takes over again once the CPU reaches 95 °C.
+- The Tab key applied whatever a slider showed when the focus passed over it.
 - **Settings that did nothing.** "Start minimized", "Show tray icon",
   "Temperature unit" and "Auto-check updates" were stored and never used.
 - **The temperature chart was drawn in black.** A canvas can't resolve CSS

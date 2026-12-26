@@ -23,7 +23,8 @@ file-rotate = "0.9"
 winreg = "0.56.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "6"
+# 6.x has no blocking API, which systemd_service.rs is built on
+zbus = "5"
 systemd-journal-logger = "2.2"
 
 [features]

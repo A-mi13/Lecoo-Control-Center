@@ -4,9 +4,13 @@
 //! and may get none at all for Modern Standby (S0 low power idle, the only sleep
 //! these laptops have). Kernel-Power does log the exact transition:
 //!   506 - entering Modern Standby
-//!   507 - leaving it
-//!   42  - a real sleep transition: hibernation or a Fast Startup shutdown
+//!   507 - leaving it, with the reason
 //! so we subscribe to those records instead of guessing from the display state.
+//!
+//! Dozing off into hibernation also starts with a 507. Its reason is what sets it
+//! apart from waking up: on an N155A all 32 hibernations on record were preceded
+//! by a 507 with reason 20, and no other 507 had it. Event 42 comes only after
+//! that, when it is too late to be of use.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +24,11 @@ const EVT_SUBSCRIBE_TO_FUTURE_EVENTS: u32 = 1;
 const EVT_SUBSCRIBE_ACTION_DELIVER: i32 = 1;
 const EVT_RENDER_EVENT_XML: u32 = 1;
 
+/// "Sleep, Hibernate, or Shutdown"
+const REASON_POWERING_DOWN: u32 = 20;
+
 const QUERY: &str = "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] \
-                     and (EventID=42 or EventID=506 or EventID=507)]]";
+                     and (EventID=506 or EventID=507)]]";
 
 type Callback = unsafe extern "system" fn(action: i32, context: *const c_void, event: EvtHandle) -> u32;
 
@@ -95,7 +102,8 @@ unsafe extern "system" fn on_event(action: i32, _context: *const c_void, event: 
     if action != EVT_SUBSCRIBE_ACTION_DELIVER {
         return 0;
     }
-    let Some(id) = render(event).as_deref().and_then(event_id) else { return 0 };
+    let Some(xml) = render(event) else { return 0 };
+    let Some(id) = event_id(&xml) else { return 0 };
     let Some(tx) = SENDER.get() else { return 0 };
 
     match id {
@@ -105,11 +113,11 @@ unsafe extern "system" fn on_event(action: i32, _context: *const c_void, event: 
         }
         507 => {
             IN_STANDBY.store(false, Ordering::Relaxed);
-            let _ = tx.send(InternalEvent::StandbyLeft);
-        }
-        // Dozing off from standby into hibernation
-        42 if IN_STANDBY.swap(false, Ordering::Relaxed) => {
-            let _ = tx.send(InternalEvent::SystemHibernating);
+            let _ = tx.send(if data(&xml, "Reason") == Some(REASON_POWERING_DOWN) {
+                InternalEvent::SystemHibernating
+            } else {
+                InternalEvent::StandbyLeft
+            });
         }
         _ => {}
     }
@@ -146,6 +154,15 @@ fn event_id(xml: &str) -> Option<u32> {
     value[..value.find('<')?].trim().parse().ok()
 }
 
+/// `<Data Name='Reason'>20</Data>`
+fn data(xml: &str, name: &str) -> Option<u32> {
+    let tail = ['\'', '"'].iter().find_map(|q| {
+        let tag = format!("<Data Name={q}{name}{q}>");
+        xml.find(&tag).map(|at| &xml[at + tag.len()..])
+    })?;
+    tail[..tail.find('<')?].trim().parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,11 +178,20 @@ mod tests {
         assert_eq!(event_id("<Event/>"), None);
     }
 
-    static SEEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    #[test]
+    fn reads_the_reason_for_leaving_standby() {
+        let xml = "<EventData><Data Name='EnergyDrain'>5</Data><Data Name='Reason'>20</Data></EventData>";
+        assert_eq!(data(xml, "Reason"), Some(REASON_POWERING_DOWN));
+        assert_eq!(data(r#"<Data Name="Reason">1</Data>"#, "Reason"), Some(1));
+        assert_eq!(data("<Data Name='Other'>20</Data>", "Reason"), None);
+    }
+
+    static SEEN: Mutex<Vec<(u32, Option<u32>)>> = Mutex::new(Vec::new());
 
     unsafe extern "system" fn collect(action: i32, _: *const c_void, event: EvtHandle) -> u32 {
         if action == EVT_SUBSCRIBE_ACTION_DELIVER {
-            SEEN.lock().unwrap().push(render(event).as_deref().and_then(event_id).unwrap_or(0));
+            let xml = render(event).unwrap_or_default();
+            SEEN.lock().unwrap().push((event_id(&xml).unwrap_or(0), data(&xml, "Reason")));
         }
         0
     }
@@ -182,7 +208,8 @@ mod tests {
 
         let seen = SEEN.lock().unwrap();
         println!("{} events, last: {:?}", seen.len(), &seen[seen.len().saturating_sub(12)..]);
-        assert!(seen.contains(&506) && seen.contains(&507));
-        assert!(seen.iter().all(|id| [42, 506, 507].contains(id)));
+        println!("powering down: {}", seen.iter().filter(|e| **e == (507, Some(20))).count());
+        assert!(seen.iter().any(|(id, _)| *id == 506) && seen.iter().any(|(id, _)| *id == 507));
+        assert!(seen.iter().all(|(id, reason)| [506, 507].contains(id) && reason.is_some()));
     }
 }

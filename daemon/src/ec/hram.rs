@@ -34,22 +34,24 @@ pub fn pick(readings: &[Reading], os_percent: Option<u8>) -> Option<u16> {
         }
     }
 
-    let has_battery = |r: &&Reading| r.rsoc.is_some_and(|s| s <= 100);
+    let has_battery = |r: &&Reading| r.rsoc.is_some_and(|s| (1..=100).contains(&s));
+
+    // A cool CPU next to a believable battery, what this has always relied on
     let cool: Vec<&Reading> = readings.iter().filter(|r| COOL_C.contains(&r.cpu_c)).collect();
-    if !cool.is_empty() {
-        // Several windows can look right, the battery level breaks the tie
-        return Some(cool.iter().copied().find(|r| has_battery(r)).unwrap_or(cool[0]).base);
+    if let Some(r) = cool.iter().copied().find(has_battery) {
+        return Some(r.base);
     }
 
-    // A hot CPU. This used to be a hard failure: a laptop above 80 °C could not
-    // start the daemon at all. Accept it, but only without any ambiguity.
-    only(
-        readings
-            .iter()
-            .filter(plausible)
-            .filter(|r| r.rsoc.is_some_and(|s| (1..=100).contains(&s)))
-            .collect(),
-    )
+    // A hot CPU used to be a hard failure: a laptop above 80 °C could not start
+    // the daemon at all. Accept it, but only without any ambiguity, and ahead of
+    // a cool window that has no battery in it
+    let hot: Vec<&Reading> = readings.iter().filter(plausible).filter(has_battery).collect();
+    if !hot.is_empty() {
+        return only(hot);
+    }
+
+    // Boards without a readable battery, or one at 0%
+    cool.first().map(|r| r.base)
 }
 
 #[cfg(test)]
@@ -77,7 +79,9 @@ mod tests {
     #[test]
     fn a_cool_looking_stranger_does_not_beat_the_window_that_matches_the_battery() {
         let readings = [r(0xC400, 0x30, 0xFF), r(0x0400, 88, 79)];
-        assert_eq!(pick(&readings, Some(80)), Some(0x0400));
+        for os_percent in [Some(80), Some(74), None] {
+            assert_eq!(pick(&readings, os_percent), Some(0x0400), "OS level {os_percent:?}");
+        }
     }
 
     #[test]

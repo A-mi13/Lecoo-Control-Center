@@ -8,7 +8,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use lecoo_types::ec_types::{FanIndex, FanMode};
+use lecoo_types::{
+    ec_types::{FanIndex, FanMode},
+    settings::CurrentSettings,
+};
 
 use crate::ec::{self, EcDevice};
 use crate::handlers;
@@ -38,13 +41,17 @@ impl Boost {
         self.running.take().is_some()
     }
 
+    fn is_running(&self, id: u32) -> bool {
+        self.running.is_some_and(|(running, _)| running == id)
+    }
+
     /// True if `id` is still the one running, which ends it
     fn expire(&mut self, id: u32) -> bool {
-        if self.running.is_none_or(|(running, _)| running != id) {
-            return false;
+        let mine = self.is_running(id);
+        if mine {
+            self.running = None;
         }
-        self.running = None;
-        true
+        mine
     }
 }
 
@@ -54,41 +61,60 @@ fn boost() -> MutexGuard<'static, Boost> {
     BOOST.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts a boost or replaces the running one. 0 seconds ends it early
+/// Starts a boost or replaces the running one. 0 seconds ends it early.
+///
+/// The state lock is held from the bookkeeping to the last EC write, here and
+/// everywhere else fans are set. Otherwise a mode picked, or a standby entered,
+/// between the two would be overwritten by whoever writes the EC last, for good.
 pub fn run(ec: &'static EcDevice, seconds: u16) -> Result<()> {
+    let state = handlers::get_state()?;
     if seconds == 0 {
-        return if cancel() { apply_saved(ec) } else { Ok(()) };
+        return if cancel() { apply_saved(ec, &state) } else { Ok(()) };
     }
 
     let duration = Duration::from_secs(seconds.min(MAX_SECONDS) as u64);
     let id = boost().start(Instant::now() + duration);
-    for fan in FANS.into_iter().filter(|f| ec.profile.fan(*f).is_some()) {
-        if let Err(e) = ec::apply_fan_mode(ec, &fan, &FanMode::Turbo) {
-            cancel();
-            let _ = apply_saved(ec);
-            return Err(e);
-        }
-    }
 
-    let timer = std::thread::Builder::new().name("fan-boost".into()).spawn(move || {
-        std::thread::sleep(duration);
-        if !boost().expire(id) {
-            return;
-        }
-        for attempt in 1..=RESTORE_ATTEMPTS {
-            match apply_saved(ec) {
-                Ok(()) => return,
-                Err(e) => log::error!("Fan boost not ended, attempt {attempt}/{RESTORE_ATTEMPTS}: {e}"),
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
+    let started = turbo(ec).and_then(|()| {
+        std::thread::Builder::new()
+            .name("fan-boost".into())
+            .spawn(move || end_after(ec, id, duration))
+            .map(|_| ())
+            .map_err(Into::into)
     });
-    if let Err(e) = timer {
+    if started.is_err() {
         cancel();
-        let _ = apply_saved(ec);
-        return Err(e.into());
+        let _ = apply_saved(ec, &state);
+    }
+    started
+}
+
+fn turbo(ec: &EcDevice) -> Result<()> {
+    for fan in FANS.into_iter().filter(|f| ec.profile.fan(*f).is_some()) {
+        ec::apply_fan_mode(ec, &fan, &FanMode::Turbo)?;
     }
     Ok(())
+}
+
+fn end_after(ec: &EcDevice, id: u32, duration: Duration) {
+    std::thread::sleep(duration);
+    for attempt in 1..=RESTORE_ATTEMPTS {
+        let Ok(state) = handlers::get_state() else { return };
+        // Checked every round: a new boost or a mode picked meanwhile takes over
+        if !boost().is_running(id) {
+            return;
+        }
+        match apply_saved(ec, &state) {
+            Ok(()) => {
+                boost().expire(id);
+                return;
+            }
+            Err(e) => log::error!("Fan boost not ended, attempt {attempt}/{RESTORE_ATTEMPTS}: {e}"),
+        }
+        drop(state);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    boost().expire(id);
 }
 
 /// None if there is no boost, rounded up so that it never shows 0 while running
@@ -97,21 +123,25 @@ pub fn seconds_left() -> Option<u16> {
     Some(until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u16)
 }
 
-/// Forgets the running boost without touching the fans, the caller sets them.
-/// True if there was one
+/// Forgets the running boost without touching the fans, the caller sets them
+/// and holds the state lock. True if there was one
 pub fn cancel() -> bool {
     boost().cancel()
 }
 
-/// Tries every fan even if one fails
-pub fn apply_saved(ec: &EcDevice) -> Result<()> {
-    let (cpu, gpu) = handlers::get_state().map(|s| (s.fan_mode_cpu, s.fan_mode_gpu))?;
+/// Tries every fan even if one fails. One that can't be put into its saved mode
+/// goes to Auto: better the EC's own table than whatever duty was left there.
+pub fn apply_saved(ec: &EcDevice, state: &CurrentSettings) -> Result<()> {
     let mut result = Ok(());
-    for (fan, mode) in FANS.into_iter().zip([cpu, gpu]) {
+    for (fan, mode) in FANS.into_iter().zip([state.fan_mode_cpu, state.fan_mode_gpu]) {
         if ec.profile.fan(fan).is_some()
             && let Err(e) = ec::apply_fan_mode(ec, &fan, &mode)
         {
-            result = Err(e);
+            if ec::apply_fan_mode(ec, &fan, &FanMode::Auto).is_ok() {
+                log::warn!("{fan:?} fan: {e}, using Auto");
+            } else {
+                result = Err(e);
+            }
         }
     }
     result

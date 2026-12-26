@@ -7,7 +7,8 @@ use simplelog::{Config, WriteLogger};
 use std::fs::create_dir_all;
 use std::path::Path;
 use std::sync::{OnceLock, mpsc::Sender};
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 use windows_service::service::ServiceType;
 use windows_service::{
     define_windows_service,
@@ -20,8 +21,10 @@ use windows_service::{
 use winreg::RegKey;
 use winreg::enums::*;
 
-use crate::services::{InternalEvent, win_standby};
+use crate::services::{CLEANUP_DONE, InternalEvent, win_standby};
 
+/// Windows itself gives services about 5 s on shutdown
+const CLEANUP_LIMIT: Duration = Duration::from_millis(4500);
 const SERVICE_NAME: &str = "LecooControlDaemon";
 static EVENT_SENDER: OnceLock<Sender<InternalEvent>> = OnceLock::new();
 
@@ -100,6 +103,8 @@ fn my_service_main(_arguments: Vec<std::ffi::OsString>) {
         move |control_event| -> ServiceControlHandlerResult {
             match control_event {
                 ServiceControl::Stop | ServiceControl::Shutdown => {
+                    // A hibernation before may have left it set
+                    CLEANUP_DONE.store(false, Ordering::Release);
                     let _ = tx.send(InternalEvent::SystemShuttingDown);
                     let _ = tx_to_stop.send(());
                     ServiceControlHandlerResult::NoError
@@ -120,8 +125,8 @@ fn my_service_main(_arguments: Vec<std::ffi::OsString>) {
 
                         PowerEventParam::Suspend => {
                             // Fast Startup and hibernation, the LED must not stay on through those.
-                            // In Modern Standby it's not a power-off yet: win_standby follows up
-                            // with SystemHibernating if the laptop dozes off for real
+                            // In Modern Standby it's not a power-off yet: win_standby sends
+                            // SystemHibernating itself if the laptop dozes off for real
                             if !win_standby::in_standby() {
                                 let _ = tx.send(InternalEvent::SystemHibernating);
                             }
@@ -159,8 +164,27 @@ fn my_service_main(_arguments: Vec<std::ffi::OsString>) {
     tx_init.send(InternalEvent::Inited).unwrap();
 
     let _ = rx_to_stop.recv();
-    // Give some time for cleanup
-    std::thread::sleep(Duration::from_millis(500));
+
+    // Leaving before the fans are back under the EC's control would leave them
+    // forced with nobody around, and a stuck EC transaction can take seconds
+    let _ = status_handle.set_service_status(ServiceStatus {
+        service_type:      ServiceType::OWN_PROCESS,
+        current_state:     ServiceState::StopPending,
+        controls_accepted: ServiceControlAccept::empty(),
+        exit_code:         ServiceExitCode::Win32(0),
+        checkpoint:        1,
+        wait_hint:         CLEANUP_LIMIT + Duration::from_secs(1),
+        process_id:        None,
+    });
+    let deadline = Instant::now() + CLEANUP_LIMIT;
+    // No EC yet means nothing was set and nobody will answer
+    while crate::EC.get().is_some() && !CLEANUP_DONE.load(Ordering::Acquire) {
+        if Instant::now() >= deadline {
+            log::error!("Cleanup took too long, the fans may still be forced");
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     info!("TIME TO STOP!");
     status_handle

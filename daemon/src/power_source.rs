@@ -13,19 +13,16 @@ use crate::handlers;
 
 static LAST_AC: Mutex<Option<bool>> = Mutex::new(None);
 
-/// True if the source differs from the last one seen
-fn changed(last: &mut Option<bool>, ac: bool) -> bool {
-    last.replace(ac) != Some(ac)
-}
-
 fn wanted(state: &CurrentSettings, ac: bool) -> Option<PowerProfile> {
     if ac { state.profile_on_ac } else { state.profile_on_battery }
 }
 
 /// Call with every power event
 pub fn on_event(ec: &EcDevice, ac: bool) {
-    if changed(&mut LAST_AC.lock().unwrap_or_else(PoisonError::into_inner), ac) {
-        apply(ec, ac);
+    let mut last = LAST_AC.lock().unwrap_or_else(PoisonError::into_inner);
+    // Only remembered once it worked, so the next event retries a failed switch
+    if *last != Some(ac) && apply(ec, ac) {
+        *last = Some(ac);
     }
 }
 
@@ -38,44 +35,34 @@ pub fn sync(ec: &EcDevice) {
 
 /// The user has just changed the rule, so follow it right away
 pub fn apply_now(ec: &EcDevice) {
-    if let Some(ac) = crate::services::ac_online() {
-        *LAST_AC.lock().unwrap_or_else(PoisonError::into_inner) = Some(ac);
-        apply(ec, ac);
-    }
+    *LAST_AC.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    sync(ec);
 }
 
-fn apply(ec: &EcDevice, ac: bool) {
+/// False if the profile could not be written. Always written, without comparing
+/// to the saved one first: a hotkey may have changed the EC behind our back.
+fn apply(ec: &EcDevice, ac: bool) -> bool {
     if ec.profile.power.is_none() {
-        return;
+        return true;
     }
-    let Ok(mut state) = handlers::get_state() else { return };
-    let Some(profile) = wanted(&state, ac) else { return };
-    if state.power_profile == profile {
-        return;
-    }
+    let Ok(mut state) = handlers::get_state() else { return false };
+    let Some(profile) = wanted(&state, ac) else { return true };
 
-    match ec::apply_power_profile(ec, &profile) {
-        Ok(_) => {
-            log::info!("{} power, profile {profile}", if ac { "AC" } else { "Battery" });
-            state.power_profile = profile;
-            handlers::persist(&state);
-        }
-        Err(e) => log::warn!("Profile for the power source not applied: {e}"),
+    if let Err(e) = ec::apply_power_profile(ec, &profile) {
+        log::warn!("Profile for the power source not applied: {e}");
+        return false;
     }
+    log::info!("{} power, profile {profile}", if ac { "AC" } else { "Battery" });
+    if state.power_profile != profile {
+        state.power_profile = profile;
+        handlers::persist(&state);
+    }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn repeated_status_events_are_not_a_change() {
-        let mut last = None;
-        assert!(changed(&mut last, true));
-        assert!(!changed(&mut last, true));
-        assert!(changed(&mut last, false));
-        assert!(!changed(&mut last, false));
-    }
 
     #[test]
     fn a_source_without_a_rule_is_left_alone() {

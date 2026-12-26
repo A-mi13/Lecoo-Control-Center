@@ -99,6 +99,7 @@ fn run() {
                 if let Ok(mut m) = METRICS.lock() {
                     m.last = Some(s);
                 }
+                crate::handlers::guard_custom_fans(ec, s.cpu_c);
                 overheat.check(ec, s.cpu_c, PASSIVE_TICK);
                 // todo: feed histograms here
             }

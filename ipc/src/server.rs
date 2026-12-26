@@ -1,6 +1,6 @@
 use std::io;
 
-use interprocess::local_socket::{Listener, ListenerOptions, prelude::*};
+use interprocess::local_socket::{Listener, ListenerOptions, Name, prelude::*};
 
 use crate::{DaemonWorker, get_socket_name};
 
@@ -11,7 +11,10 @@ pub struct IpcServer {
 impl IpcServer {
     /// Binds the server and sets access permissions
     pub fn bind() -> io::Result<Self> {
-        let name = get_socket_name()?;
+        Self::bind_to(get_socket_name()?)
+    }
+
+    fn bind_to(name: Name<'static>) -> io::Result<Self> {
         let mut options = ListenerOptions::new().name(name);
 
         #[cfg(windows)]
@@ -48,13 +51,19 @@ impl IpcServer {
 #[cfg(test)]
 mod tests {
     use super::IpcServer;
+    use interprocess::local_socket::{GenericNamespaced, ToNsName};
 
     /// The daemon relies on this to stay the only one driving the EC
     #[test]
     fn a_second_server_cannot_take_the_socket() {
-        // Fails already if a real daemon is running here, which proves the same
-        let first = IpcServer::bind();
-        assert!(IpcServer::bind().is_err());
+        let name = || {
+            format!("lecoo_test_second_{}", std::process::id())
+                .to_ns_name::<GenericNamespaced>()
+                .unwrap()
+        };
+        let first = IpcServer::bind_to(name()).unwrap();
+        assert!(IpcServer::bind_to(name()).is_err());
         drop(first);
+        assert!(IpcServer::bind_to(name()).is_ok());
     }
 }

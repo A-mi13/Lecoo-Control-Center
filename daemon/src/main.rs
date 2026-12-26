@@ -69,7 +69,7 @@ fn process_ipc_connection(mut conn: DaemonWorker) {
                     } else {
                         // Save state on connection reset
 
-                        if let Some(state) = STATE.get().and_then(|m| m.lock().ok()) {
+                        if let Ok(state) = handlers::get_state() {
                             handlers::persist(&state);
                         } else {
                             log::warn!("Could not acquire lock to save state on connection reset");
@@ -100,23 +100,28 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
 
         match event {
             services::InternalEvent::SystemShuttingDown | services::InternalEvent::SystemHibernating => {
-                let _ = ec::apply_led_mode(ec, &lecoo_types::ec_types::PowerLedMode::Auto);
-                if let Ok(state) = handlers::get_state() {
-                    handlers::release_fans(ec, &state);
+                // Fans first: on a stop this is the part that has to get through
+                if let Ok(_state) = handlers::get_state() {
+                    handlers::release_fans(ec);
                 }
+                let _ = ec::apply_led_mode(ec, &lecoo_types::ec_types::PowerLedMode::Auto);
                 read_and_save_state(ec);
+                handlers::suspending();
+                services::cleanup_done();
             }
 
             services::InternalEvent::SystemSleeping => {
                 if let Ok(state) = handlers::get_state() {
                     let _ = ec::apply_led_mode(ec, &state.led_on_sleep);
-                    handlers::release_fans(ec, &state);
+                    handlers::release_fans(ec);
                 }
                 read_and_save_state(ec);
+                handlers::suspending();
             }
 
             services::InternalEvent::SystemWakingUp => {
                 let _ = handlers::get_state().map(|state| state.restore_state(ec));
+                handlers::resumed();
                 power_source::sync(ec);
             }
 
@@ -148,7 +153,7 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
                     if let Err(e) = ec::apply_led_mode(ec, &state.led_on_sleep) {
                         log::debug!("Sleep LED not applied: {e}");
                     }
-                    handlers::release_fans(ec, &state);
+                    handlers::release_fans(ec);
                 }
             }
 
@@ -159,7 +164,9 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
                     if let Err(e) = ec::apply_led_mode(ec, &state.led_mode) {
                         log::debug!("LED not restored after standby: {e}");
                     }
-                    handlers::restore_fans(ec, &state);
+                    if let Err(e) = fan_boost::apply_saved(ec, &state) {
+                        log::warn!("Fan mode not restored after standby: {e}");
+                    }
                 }
             }
 
@@ -229,14 +236,15 @@ fn main() -> Result<()> {
     #[cfg(not(windows))]
     let _service_worker = services::start(tx_to_core);
 
-    let daemon_state = CurrentSettings::load_or_default();
-    telemetry::init(daemon_state.telemetry_enabled, daemon_state.telemetry_client_id);
-
     // Read-only and gone in a moment, so it may run next to the real daemon
     let dump_profile = args.iter().any(|a| a == "--dump-profile");
     // Before anything touches the EC: owning the socket is what keeps two daemons
     // from driving the same Super I/O ports at once
     let server = if dump_profile { None } else { Some(bind_server()?) };
+
+    // After the wait above, a daemon on its way out may still be saving
+    let daemon_state = CurrentSettings::load_or_default();
+    telemetry::init(daemon_state.telemetry_enabled, daemon_state.telemetry_client_id);
 
     let insecure_mode = args.iter().any(|arg| arg == "--insecure");
     let board = services::get_board_name();

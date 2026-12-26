@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    # Linux can't be built on the machine this is developed on, so feature
+    # branches need CI before they are merged
+    branches: ["main", "feat/**"]
   pull_request:
     branches: ["main"]
 

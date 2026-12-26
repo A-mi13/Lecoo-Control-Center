@@ -52,7 +52,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run unit tests (Rust)
-        run: cargo test -p gui --lib
+        run: cargo test --workspace
 
       - name: Run unit tests (TS)
         working-directory: gui

@@ -1,5 +1,11 @@
 #![allow(dead_code)]
-use std::{sync::mpsc::Sender, thread::JoinHandle};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
+    thread::JoinHandle,
+};
 
 #[cfg(target_os = "linux")]
 pub mod systemd_service;
@@ -35,6 +41,13 @@ pub fn in_standby() -> bool {
     return win_standby::in_standby();
     #[cfg(not(windows))]
     false
+}
+
+static CLEANUP_DONE: AtomicBool = AtomicBool::new(false);
+
+/// The core has handled `SystemShuttingDown`, the process may go
+pub fn cleanup_done() {
+    CLEANUP_DONE.store(true, Ordering::Release);
 }
 
 #[derive(Debug, Clone, Copy)]

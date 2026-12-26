@@ -1,11 +1,12 @@
-//! Reads the bincode state file written by 0.5.x daemons (schema version 2).
+//! Reads the bincode state files of older daemons: 0.5.x (schema version 2) and
+//! 0.4.x and before, which had no version yet.
 //!
 //! 0.6 switched the file to JSON. Without this an upgrade falls back to the
 //! defaults, which drops the user's charge limit and, worse, turns telemetry
 //! back on for somebody who had opted out.
 //!
-//! The format is frozen, so it is decoded by hand instead of keeping bincode
-//! and a mirror of every old type around: each enum is a one-byte variant
+//! The formats are frozen, so they are decoded by hand instead of keeping bincode
+//! and mirrors of every old type around: each enum is a one-byte variant
 //! index, and only the client id is wider than a byte.
 
 use lecoo_types::{ec_types::*, settings::CurrentSettings};
@@ -57,6 +58,31 @@ impl Cursor<'_> {
             3 => FanMode::Custom(self.u8()?),
             _ => return None,
         })
+    }
+
+    /// Before Turbo existed, which took over the index of Custom
+    fn fan_mode_v1(&mut self) -> Option<FanMode> {
+        Some(match self.u8()? {
+            0 => FanMode::Auto,
+            1 => FanMode::Full,
+            2 => FanMode::Custom(self.u8()?),
+            _ => return None,
+        })
+    }
+
+    /// One of the five presets there were before ranges
+    fn charge_v1(&mut self) -> Option<ChargeIntent> {
+        use ChargeLimit as L;
+        let limit =
+            self.pick(&[L::FullCapacity, L::HighCapacity, L::Balanced, L::MaximumLifespan, L::DeskMode])?;
+        Some(match limit.as_percent() {
+            (0, 0) => ChargeIntent::Full,
+            (min, max) => ChargeIntent::Preserve(Some(ChargeRange { min, max })),
+        })
+    }
+
+    fn profile(&mut self) -> Option<PowerProfile> {
+        self.pick(&[PowerProfile::Silent, PowerProfile::Default, PowerProfile::Performance])
     }
 
     fn keyboard(&mut self) -> Option<KeyboardBacklightLevel> {
@@ -111,10 +137,33 @@ impl Cursor<'_> {
     }
 }
 
+/// None for anything that is not exactly one of the old files
+pub fn decode(bytes: &[u8]) -> Option<CurrentSettings> {
+    decode_v2(bytes).or_else(|| decode_v1(bytes))
+}
+
+/// No version field to go by, only the layout and having to use up every byte
+fn decode_v1(bytes: &[u8]) -> Option<CurrentSettings> {
+    let mut c = Cursor(bytes);
+    // Fields are evaluated in the order written, which is the order in the file
+    let state = CurrentSettings {
+        power_profile: c.profile()?,
+        keyboard_backlight: c.keyboard()?,
+        fan_mode_cpu: c.fan_mode_v1()?,
+        fan_mode_gpu: c.fan_mode_v1()?,
+        charge: c.charge_v1()?,
+        led_mode: c.led()?,
+        telemetry_enabled: c.bool()?,
+        telemetry_client_id: c.varint()?,
+        ..CurrentSettings::default()
+    };
+    c.0.is_empty().then_some(state)
+}
+
 /// None for anything that is not exactly a v2 file. The whole input has to be
 /// consumed: a 0.4.x file has no version field, and its first byte can happen
 /// to be 2, so the version alone proves nothing.
-pub fn decode_v2(bytes: &[u8]) -> Option<CurrentSettings> {
+fn decode_v2(bytes: &[u8]) -> Option<CurrentSettings> {
     let mut c = Cursor(bytes);
     if c.u8()? != SCHEMA_V2 {
         return None;
@@ -125,7 +174,7 @@ pub fn decode_v2(bytes: &[u8]) -> Option<CurrentSettings> {
         telemetry_client_id: c.varint()?,
         keyboard_backlight: c.keyboard()?,
         led_mode: c.led()?,
-        power_profile: c.pick(&[PowerProfile::Silent, PowerProfile::Default, PowerProfile::Performance])?,
+        power_profile: c.profile()?,
         charge: c.charge()?,
         fan_mode_cpu: c.fan_mode()?,
         fan_mode_gpu: c.fan_mode()?,
@@ -184,18 +233,28 @@ mod tests {
     /// 0.4.x: profile, kbd, fans, limit, led, telemetry, id. Performance encodes to 2,
     /// the same byte as the schema version.
     #[test]
-    fn rejects_a_v1_file_that_starts_with_the_v2_version() {
-        let bytes = [2, 1, 0, 0, 0, 0, 1, 0xFD, 1, 2, 3, 4, 5, 6, 7, 8];
+    fn migrates_a_v1_file_even_if_it_starts_like_v2() {
+        let bytes = [2, 1, 0, 2, 30, 2, 1, 21, 0, 0xFD, 1, 2, 3, 4, 5, 6, 7, 8];
         assert!(decode_v2(&bytes).is_none());
+
+        let s = decode(&bytes).expect("valid v1 file");
+        assert_eq!(s.power_profile, PowerProfile::Performance);
+        assert_eq!(s.keyboard_backlight, KeyboardBacklightLevel::Low);
+        assert_eq!(s.fan_mode_cpu, FanMode::Auto);
+        assert_eq!(s.fan_mode_gpu, FanMode::Custom(30));
+        assert_eq!(s.charge, ChargeIntent::Preserve(Some(ChargeRange { min: 70, max: 80 })));
+        assert_eq!(s.led_mode, PowerLedMode::Custom(21));
+        assert!(!s.telemetry_enabled, "an opt-out must survive");
+        assert_eq!(s.telemetry_client_id, 0x0807060504030201);
     }
 
     #[test]
     fn rejects_truncated_empty_and_padded_input() {
         for n in 0..REAL_FILE.len() {
-            assert!(decode_v2(&REAL_FILE[..n]).is_none(), "accepted {n} bytes");
+            assert!(decode(&REAL_FILE[..n]).is_none(), "accepted {n} bytes");
         }
         let mut padded = REAL_FILE.to_vec();
         padded.push(0);
-        assert!(decode_v2(&padded).is_none());
+        assert!(decode(&padded).is_none());
     }
 }

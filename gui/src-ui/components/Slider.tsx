@@ -10,6 +10,17 @@ interface Props {
   disabled?: boolean;
 }
 
+const VALUE_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
 export function Slider({
   label,
   min,
@@ -38,7 +49,10 @@ export function Slider({
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
         onPointerUp={() => onCommit?.(value)}
-        onKeyUp={() => onCommit?.(value)}
+        onKeyUp={(e) => {
+          // Not on Tab: just passing through would apply the value
+          if (VALUE_KEYS.has(e.key)) onCommit?.(value);
+        }}
         className="lc-slider flex-1 disabled:opacity-50"
         style={{ ['--lc-slider-pct' as const]: pct } as React.CSSProperties}
         aria-label={label}
