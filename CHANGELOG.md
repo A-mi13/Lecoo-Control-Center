@@ -18,8 +18,10 @@ was ever published.
 > won't talk to each other. Your settings carry over, including the charge limit.
 
 ### Added
-- **Battery condition**: health, charge cycles, power draw, time left or time
-  until the charge limit, capacity in mAh and Wh, voltage.
+- **Battery condition**: what the battery is doing right now in plain words, a
+  charge bar with the limit marked on it, health, cycles, energy and voltage. It
+  says so when the controller only repeats the factory capacity instead of
+  measuring wear, which is what an N155A does.
 - **Custom charge range** next to the presets, on boards that accept one.
 - **Fan boost** for 1 or 3 minutes. Both fans go to their maximum and return to
   the selected mode on their own. The timer runs in the daemon and is capped

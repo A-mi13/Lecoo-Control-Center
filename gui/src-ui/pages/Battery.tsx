@@ -100,6 +100,16 @@ export default function Battery() {
         ) : null}
       </header>
 
+      {latest?.battery ? (
+        <GaugeCard
+          gauge={latest.battery}
+          soc={latest.batteryPercent}
+          acConnected={latest.acConnected}
+          limitMin={latest.charge.limitMin}
+          limitMax={latest.charge.limitMax}
+        />
+      ) : null}
+
       <Card title={t('battery.limit_label')}>
         {caps && !caps.chargeSupported ? (
           <p className="text-xs text-mute font-mono">
@@ -161,8 +171,6 @@ export default function Battery() {
         ) : null}
         {err ? <p className="text-xs text-warn font-mono mt-3">{err}</p> : null}
       </Card>
-
-      {latest?.battery ? <GaugeCard gauge={latest.battery} /> : null}
     </div>
   );
 }

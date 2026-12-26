@@ -1,77 +1,202 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/components/Card';
-import type { BatteryGauge } from '@/stores/telemetry';
+import { batteryStatus, hasLimit, healthIsConstant, usefulEta, type StatusInput } from './status';
 
-export function GaugeCard({ gauge }: { gauge: BatteryGauge }) {
-  const { t } = useTranslation();
+const LOW_SOC = 20;
 
-  const state =
-    gauge.currentMa > 0 ? 'charging' : gauge.currentMa < 0 ? 'discharging' : 'idle';
+export function GaugeCard(props: StatusInput) {
+  const { gauge, soc, limitMin, limitMax } = props;
+  const { t, i18n } = useTranslation();
+  const num = (v: number, digits = 0) =>
+    v.toLocaleString(i18n.resolvedLanguage, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
 
-  const eta =
-    gauge.etaMin == null
-      ? null
-      : t('battery.gauge.duration', {
-          h: Math.floor(gauge.etaMin / 60),
-          m: gauge.etaMin % 60,
-        });
+  const status = batteryStatus(props);
+  const eta = usefulEta(gauge.etaMin);
+  const watts = t('battery.gauge.watts', { v: num(Math.abs(gauge.powerW), 1) });
+  const duration = eta
+    ? eta.h > 0
+      ? t('battery.gauge.duration', eta)
+      : t('battery.gauge.duration_min', eta)
+    : null;
 
-  const wh = (v: number) => v.toFixed(1);
+  const headline = t(`battery.status.${status.kind}`);
+  const detail = (() => {
+    switch (status.kind) {
+      case 'charging':
+        if (!duration) return watts;
+        return status.toLimit
+          ? t('battery.status.charging_to_limit', { watts, duration, limit: limitMax })
+          : t('battery.status.charging_to_full', { watts, duration });
+      case 'discharging':
+        return duration ? t('battery.status.discharging_left', { watts, duration }) : watts;
+      case 'held':
+        return t('battery.status.held_detail', { min: limitMin, max: limitMax });
+      default:
+        return null;
+    }
+  })();
 
-  const rows: [string, string][] = [
-    [t('battery.gauge.state'), t(`battery.gauge.${state}`)],
-    [t('battery.gauge.power'), state === 'idle' ? '—' : `${Math.abs(gauge.powerW).toFixed(1)} W`],
-    [
-      t(state === 'charging' ? 'battery.gauge.until_limit' : 'battery.gauge.until_empty'),
-      eta ?? '—',
-    ],
-    [
-      t('battery.gauge.remaining'),
-      `${gauge.remainingMah} mAh · ${wh(gauge.remainingWh)} Wh`,
-    ],
-    [t('battery.gauge.full'), `${gauge.fullMah} mAh · ${wh(gauge.fullWh)} Wh`],
-    [
-      t('battery.gauge.voltage'),
-      `${(gauge.voltageMv / 1000).toFixed(2)} V` +
-        (gauge.cellMv ? ` · ${t('battery.gauge.per_cell', { v: (gauge.cellMv / 1000).toFixed(2) })}` : ''),
-    ],
-  ];
+  const constant = healthIsConstant(gauge);
+  const health = gauge.healthPct == null ? null : Math.min(100, Math.round(gauge.healthPct));
 
   return (
     <Card title={t('battery.gauge.title')}>
-      <div className="grid grid-cols-2 gap-3 mb-3">
-        <Figure
+      <p className="text-lg font-semibold text-text-strong tracking-tight">{headline}</p>
+      {detail ? <p className="text-sm text-text mt-0.5">{detail}</p> : null}
+
+      <ChargeStrip
+        soc={soc}
+        limit={hasLimit(limitMin, limitMax) ? [limitMin, limitMax] : null}
+        tone={
+          status.kind === 'charging'
+            ? 'ok'
+            : status.kind === 'discharging' && soc <= LOW_SOC
+              ? 'warn'
+              : 'accent'
+        }
+        label={t('battery.gauge.level')}
+      />
+
+      <dl className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-5 mt-6">
+        <Fact
           label={t('battery.gauge.health')}
-          // The design capacity is a firmware constant, so a fresh pack can
-          // measure slightly above it. 100% is as healthy as it gets.
-          value={gauge.healthPct != null ? Math.min(100, Math.round(gauge.healthPct)) : '—'}
-          unit="%"
+          value={health == null ? '—' : `${health}%`}
+          note={t('battery.gauge.capacity_of', {
+            full: num(gauge.fullMah),
+            design: num(gauge.designMah),
+          })}
+          meter={health}
         />
-        <Figure label={t('battery.gauge.cycles')} value={gauge.cycles} />
-      </div>
-      <dl>
-        {rows.map(([label, value]) => (
-          <div
-            key={label}
-            className="flex items-center justify-between gap-3 py-1.5 border-b border-border last:border-b-0"
-          >
-            <dt className="text-xs text-mute">{label}</dt>
-            <dd className="text-xs font-mono tabular-nums text-text-strong">{value}</dd>
-          </div>
-        ))}
+        <Fact
+          label={t('battery.gauge.cycles')}
+          value={num(gauge.cycles)}
+          note={t('battery.gauge.cycles_note')}
+        />
+        <Fact
+          label={t('battery.gauge.energy')}
+          value={t('battery.gauge.watt_hours', { v: num(gauge.remainingWh, 1) })}
+          note={t('battery.gauge.energy_of', { v: num(gauge.fullWh, 1) })}
+        />
+        <Fact
+          label={t('battery.gauge.voltage')}
+          value={t('battery.gauge.volts', { v: num(gauge.voltageMv / 1000, 2) })}
+          note={
+            gauge.cellMv
+              ? t('battery.gauge.per_cell', { v: num(gauge.cellMv / 1000, 2) })
+              : undefined
+          }
+        />
       </dl>
+
+      {constant ? (
+        <p className="text-xs text-mute mt-5 pt-3 border-t border-border max-w-[75ch]">
+          {t('battery.gauge.constant_note', { cycles: num(gauge.cycles) })}
+        </p>
+      ) : null}
     </Card>
   );
 }
 
-function Figure({ label, value, unit }: { label: string; value: string | number; unit?: string }) {
+const TONES = { ok: 'bg-ok', warn: 'bg-warn', accent: 'bg-accent' };
+
+/** The battery itself: how full it is and which part of it the limit leaves in use. */
+function ChargeStrip({
+  soc,
+  limit,
+  tone,
+  label,
+}: {
+  soc: number;
+  limit: [number, number] | null;
+  tone: keyof typeof TONES;
+  label: string;
+}) {
+  const level = Math.max(0, Math.min(100, soc));
+  return (
+    <div className="mt-5">
+      <div className="flex items-center gap-1">
+        <div
+          role="meter"
+          aria-label={label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={level}
+          className="relative flex-1 h-11 rounded-lg border-2 border-border bg-bg p-[3px]"
+        >
+          <div className="relative h-full overflow-hidden rounded-[4px]">
+            {limit ? (
+              // Above the limit the battery is off limits
+              <div
+                aria-hidden
+                className="absolute inset-y-0 right-0"
+                style={{
+                  left: `${limit[1]}%`,
+                  background:
+                    'repeating-linear-gradient(135deg, var(--color-border) 0 2px, transparent 2px 7px)',
+                }}
+              />
+            ) : null}
+            <div
+              className={`absolute inset-y-0 left-0 rounded-[4px] transition-[width] duration-500 motion-reduce:transition-none ${TONES[tone]}`}
+              style={{ width: `${level}%` }}
+            />
+            {limit?.map((at) => (
+              <div
+                key={at}
+                aria-hidden
+                className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-text-strong ring-2 ring-bg-elev"
+                style={{ left: `${at}%` }}
+              />
+            ))}
+          </div>
+        </div>
+        <div aria-hidden className="w-1.5 h-5 rounded-r-md bg-border" />
+      </div>
+      {/* Same inner box as the bar above: border and padding, plus the terminal */}
+      <div aria-hidden className="relative h-4 mt-1.5 ml-[5px] mr-[15px] text-xs text-mute tabular-nums">
+        <span className="absolute left-0">0%</span>
+        {limit?.map((at) => (
+          <span
+            key={at}
+            className="absolute -translate-x-1/2 font-medium text-text"
+            style={{ left: `${at}%` }}
+          >
+            {at}%
+          </span>
+        ))}
+        {limit && limit[1] > 92 ? null : <span className="absolute right-0">100%</span>}
+      </div>
+    </div>
+  );
+}
+
+function Fact({
+  label,
+  value,
+  note,
+  meter,
+}: {
+  label: string;
+  value: ReactNode;
+  note?: string;
+  meter?: number | null;
+}) {
   return (
     <div>
-      <div className="text-xs text-mute">{label}</div>
-      <div className="text-2xl font-mono tabular-nums text-text-strong mt-0.5">
-        {value}
-        {unit ? <span className="text-sm text-mute ml-0.5">{unit}</span> : null}
-      </div>
+      <dt className="text-xs text-mute">{label}</dt>
+      <dd className="mt-1">
+        <span className="text-xl font-semibold text-text-strong tabular-nums">{value}</span>
+        {meter != null ? (
+          <span aria-hidden className="block h-1 rounded-full bg-border overflow-hidden mt-1.5 max-w-32">
+            <span className="block h-full rounded-full bg-accent" style={{ width: `${meter}%` }} />
+          </span>
+        ) : null}
+        {note ? <span className="block text-xs text-mute mt-1">{note}</span> : null}
+      </dd>
     </div>
   );
 }

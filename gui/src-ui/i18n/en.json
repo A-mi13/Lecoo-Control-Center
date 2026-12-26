@@ -180,20 +180,32 @@
     },
     "gauge": {
       "title": "Condition",
+      "level": "Charge level",
       "health": "Health",
+      "capacity_of": "{{full}} of {{design}} mAh",
       "cycles": "Charge cycles",
-      "state": "Now",
-      "charging": "Charging",
-      "discharging": "Discharging",
-      "idle": "Idle",
-      "power": "Power",
-      "until_limit": "Until the limit",
-      "until_empty": "Until empty",
-      "duration": "{{h}} h {{m}} min",
-      "remaining": "Charge left",
-      "full": "Full capacity",
+      "cycles_note": "full charges in total",
+      "energy": "Energy left",
+      "watt_hours": "{{v}} Wh",
+      "energy_of": "of {{v}} Wh",
       "voltage": "Voltage",
-      "per_cell": "{{v}} V per cell"
+      "volts": "{{v}} V",
+      "per_cell": "{{v}} V per cell",
+      "watts": "{{v}} W",
+      "duration": "{{h}} h {{m}} min",
+      "duration_min": "{{m}} min",
+      "constant_note": "The controller still reports the factory capacity after {{cycles}} cycles, so it probably doesn't measure wear on this model. Real health may be lower."
+    },
+    "status": {
+      "charging": "Charging",
+      "discharging": "Running on battery",
+      "held": "Holding at the limit",
+      "full": "Fully charged",
+      "idle": "Not in use",
+      "charging_to_limit": "{{watts}}, {{duration}} until {{limit}}%",
+      "charging_to_full": "{{watts}}, {{duration}} until full",
+      "discharging_left": "Using {{watts}}, about {{duration}} left",
+      "held_detail": "The laptop runs from the charger. Charging resumes below {{min}}% and stops at {{max}}%."
     }
   },
   "keyboard": {

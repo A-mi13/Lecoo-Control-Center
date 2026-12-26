@@ -39,7 +39,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { resolvedLanguage: 'en' } }),
 }));
 
 import Battery, { rangeFromKey } from './Battery';
@@ -47,6 +47,7 @@ import Fans from './Fans';
 import LedRing from './LedRing';
 import Power from './Power';
 import { clampRange } from './battery/CustomRange';
+import { batteryStatus, healthIsConstant, usefulEta } from './battery/status';
 import { PRESETS } from './led/presets';
 import { useBoostStore } from '@/stores/boost';
 import { useCapabilitiesStore, type Capabilities } from '@/stores/capabilities';
@@ -152,12 +153,44 @@ describe('battery condition', () => {
   it('caps health at 100 and hides without a gauge', () => {
     const { unmount } = render(<Battery />);
     expect(screen.getByText('battery.gauge.health').parentElement!.textContent).toContain('100%');
-    expect(screen.getByText('19.0 W')).toBeTruthy();
+    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('71');
     unmount();
 
     useTelemetryStore.setState({ latest: { ...sample('full'), battery: null } });
     render(<Battery />);
     expect(screen.queryByText('battery.gauge.title')).toBeNull();
+  });
+
+  it('explains what the battery is doing', () => {
+    const base = sample('full').battery!;
+    const at = (currentMa: number, soc: number, ac: boolean | null, limit = [70, 80]) =>
+      batteryStatus({
+        gauge: { ...base, currentMa },
+        soc,
+        acConnected: ac,
+        limitMin: limit[0]!,
+        limitMax: limit[1]!,
+      });
+    expect(at(1200, 50, true)).toEqual({ kind: 'charging', toLimit: true });
+    expect(at(1200, 50, true, [0, 0])).toEqual({ kind: 'charging', toLimit: false });
+    expect(at(-900, 50, false)).toEqual({ kind: 'discharging' });
+    expect(at(0, 80, true)).toEqual({ kind: 'held' });
+    expect(at(0, 74, true)).toEqual({ kind: 'held' });
+    expect(at(0, 50, true)).toEqual({ kind: 'idle' });
+    expect(at(0, 100, true, [0, 0])).toEqual({ kind: 'full' });
+  });
+
+  it('does not pass a firmware constant off as measured health', () => {
+    const g = sample('full').battery!;
+    expect(healthIsConstant({ ...g, designMah: 5200, fullMah: 5200, cycles: 167 })).toBe(true);
+    expect(healthIsConstant({ ...g, designMah: 5200, fullMah: 5200, cycles: 3 })).toBe(false);
+    expect(healthIsConstant({ ...g, designMah: 5200, fullMah: 4980, cycles: 167 })).toBe(false);
+  });
+
+  it('hides estimates that mean nothing', () => {
+    expect(usefulEta(177)).toEqual({ h: 2, m: 57 });
+    expect(usefulEta(0)).toBeNull();
+    expect(usefulEta(9000)).toBeNull();
   });
 });
 

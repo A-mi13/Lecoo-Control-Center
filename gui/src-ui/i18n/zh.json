@@ -180,20 +180,32 @@
     },
     "gauge": {
       "title": "电池状况",
+      "level": "电量",
       "health": "健康度",
+      "capacity_of": "{{full}} / {{design}} mAh",
       "cycles": "充电循环",
-      "state": "当前",
-      "charging": "充电中",
-      "discharging": "放电中",
-      "idle": "空闲",
-      "power": "功率",
-      "until_limit": "距上限",
-      "until_empty": "距耗尽",
-      "duration": "{{h}} 小时 {{m}} 分",
-      "remaining": "剩余电量",
-      "full": "满充容量",
+      "cycles_note": "累计完整充电次数",
+      "energy": "剩余电能",
+      "watt_hours": "{{v}} Wh",
+      "energy_of": "共 {{v}} Wh",
       "voltage": "电压",
-      "per_cell": "每单体 {{v}} V"
+      "volts": "{{v}} V",
+      "per_cell": "每单体 {{v}} V",
+      "watts": "{{v}} W",
+      "duration": "{{h}} 小时 {{m}} 分",
+      "duration_min": "{{m}} 分钟",
+      "constant_note": "经过 {{cycles}} 次循环后,控制器仍报告出厂容量,因此该机型可能并不测量损耗。实际健康度可能更低。"
+    },
+    "status": {
+      "charging": "充电中",
+      "discharging": "使用电池供电",
+      "held": "保持在充电上限",
+      "full": "已充满",
+      "idle": "未使用",
+      "charging_to_limit": "{{watts}},{{duration}}后达到 {{limit}}%",
+      "charging_to_full": "{{watts}},{{duration}}后充满",
+      "discharging_left": "功耗 {{watts}},约可使用 {{duration}}",
+      "held_detail": "笔记本由电源供电。低于 {{min}}% 时恢复充电,达到 {{max}}% 时停止。"
     }
   },
   "keyboard": {
