@@ -194,7 +194,9 @@
       "watts": "{{v}} W",
       "duration": "{{h}} 小时 {{m}} 分",
       "duration_min": "{{m}} 分钟",
-      "constant_note": "经过 {{cycles}} 次循环后,控制器仍报告出厂容量,因此该机型可能并不测量损耗。实际健康度可能更低。"
+      "power_in": "充电功率",
+      "power_out": "功耗",
+      "amps": "{{v}} A"
     },
     "status": {
       "charging": "充电中",

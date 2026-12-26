@@ -7,7 +7,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
-## [0.4.2-beta] - 2026-12-26
+## [0.4.3-beta] - 2026-12-26
 
 Synced with upstream `0.6.0`. Also the first release to carry everything listed
 under `0.3.0-beta`: that tag was pushed, but its build failed and no installer
@@ -19,9 +19,9 @@ was ever published.
 
 ### Added
 - **Battery condition**: what the battery is doing right now in plain words, a
-  charge bar with the limit marked on it, health, cycles, energy and voltage. It
-  says so when the controller only repeats the factory capacity instead of
-  measuring wear, which is what an N155A does.
+  charge bar with the limit marked on it, cycles, voltage and power. Health and
+  capacity appear only where the controller measures them: an N155A repeats the
+  factory figure, so there they are left out.
 - **Custom charge range** next to the presets, on boards that accept one.
 - **Fan boost** for 1 or 3 minutes. Both fans go to their maximum and return to
   the selected mode on their own. The timer runs in the daemon and is capped
@@ -92,7 +92,7 @@ was ever published.
 
 ## [0.3.0-beta] - 2026-08-07
 
-_Tagged, but never published: the release build failed. Shipped with 0.4.2-beta._
+_Tagged, but never published: the release build failed. Shipped with 0.4.3-beta._
 
 A bug-hunt release. Two review passes over the GUI, the daemon and the IPC
 layer turned up a batch of real defects — several of them silent, where the app

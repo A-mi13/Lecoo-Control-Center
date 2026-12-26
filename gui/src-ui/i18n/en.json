@@ -194,7 +194,9 @@
       "watts": "{{v}} W",
       "duration": "{{h}} h {{m}} min",
       "duration_min": "{{m}} min",
-      "constant_note": "The controller still reports the factory capacity after {{cycles}} cycles, so it probably doesn't measure wear on this model. Real health may be lower."
+      "power_in": "Charging power",
+      "power_out": "Power use",
+      "amps": "{{v}} A"
     },
     "status": {
       "charging": "Charging",

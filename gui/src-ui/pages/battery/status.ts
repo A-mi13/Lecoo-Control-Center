@@ -43,10 +43,11 @@ export function usefulEta(min: number | null): { h: number; m: number } | null {
 }
 
 /**
- * True when the "learned" full capacity is exactly the factory figure on a pack
- * that has seen real use. A measurement would never land on it: the firmware is
- * repeating its constant (seen on N155A, 5200 of 5200 mAh after 167 cycles).
+ * False when the "learned" full capacity is exactly the factory figure. A
+ * measurement would not land on it: the firmware repeats its constant and
+ * derives the charge left from it too (an N155A says 5200 of 5200 mAh after 167
+ * cycles). Health, capacity and energy are made up then, and must not be shown.
  */
-export function healthIsConstant(g: BatteryGauge): boolean {
-  return g.cycles >= 30 && g.fullMah > 0 && g.fullMah === g.designMah;
+export function capacityIsMeasured(g: BatteryGauge): boolean {
+  return g.fullMah > 0 && g.designMah > 0 && g.fullMah !== g.designMah;
 }

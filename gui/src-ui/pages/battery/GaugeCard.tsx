@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/components/Card';
-import { batteryStatus, hasLimit, healthIsConstant, usefulEta, type StatusInput } from './status';
+import { batteryStatus, capacityIsMeasured, hasLimit, usefulEta, type StatusInput } from './status';
 
 const LOW_SOC = 20;
 
@@ -40,7 +40,8 @@ export function GaugeCard(props: StatusInput) {
     }
   })();
 
-  const constant = healthIsConstant(gauge);
+  // Only figures the controller really measures
+  const measured = capacityIsMeasured(gauge);
   const health = gauge.healthPct == null ? null : Math.min(100, Math.round(gauge.healthPct));
 
   return (
@@ -62,25 +63,29 @@ export function GaugeCard(props: StatusInput) {
       />
 
       <dl className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-5 mt-6">
-        <Fact
-          label={t('battery.gauge.health')}
-          value={health == null ? '—' : `${health}%`}
-          note={t('battery.gauge.capacity_of', {
-            full: num(gauge.fullMah),
-            design: num(gauge.designMah),
-          })}
-          meter={health}
-        />
+        {measured ? (
+          <Fact
+            label={t('battery.gauge.health')}
+            value={health == null ? '—' : `${health}%`}
+            note={t('battery.gauge.capacity_of', {
+              full: num(gauge.fullMah),
+              design: num(gauge.designMah),
+            })}
+            meter={health}
+          />
+        ) : null}
         <Fact
           label={t('battery.gauge.cycles')}
           value={num(gauge.cycles)}
           note={t('battery.gauge.cycles_note')}
         />
-        <Fact
-          label={t('battery.gauge.energy')}
-          value={t('battery.gauge.watt_hours', { v: num(gauge.remainingWh, 1) })}
-          note={t('battery.gauge.energy_of', { v: num(gauge.fullWh, 1) })}
-        />
+        {measured ? (
+          <Fact
+            label={t('battery.gauge.energy')}
+            value={t('battery.gauge.watt_hours', { v: num(gauge.remainingWh, 1) })}
+            note={t('battery.gauge.energy_of', { v: num(gauge.fullWh, 1) })}
+          />
+        ) : null}
         <Fact
           label={t('battery.gauge.voltage')}
           value={t('battery.gauge.volts', { v: num(gauge.voltageMv / 1000, 2) })}
@@ -90,13 +95,16 @@ export function GaugeCard(props: StatusInput) {
               : undefined
           }
         />
+        {gauge.currentMa !== 0 ? (
+          <Fact
+            label={t(
+              gauge.currentMa > 0 ? 'battery.gauge.power_in' : 'battery.gauge.power_out',
+            )}
+            value={watts}
+            note={t('battery.gauge.amps', { v: num(Math.abs(gauge.currentMa) / 1000, 2) })}
+          />
+        ) : null}
       </dl>
-
-      {constant ? (
-        <p className="text-xs text-mute mt-5 pt-3 border-t border-border max-w-[75ch]">
-          {t('battery.gauge.constant_note', { cycles: num(gauge.cycles) })}
-        </p>
-      ) : null}
     </Card>
   );
 }

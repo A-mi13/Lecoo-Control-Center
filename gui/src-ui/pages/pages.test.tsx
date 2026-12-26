@@ -47,7 +47,7 @@ import Fans from './Fans';
 import LedRing from './LedRing';
 import Power from './Power';
 import { clampRange } from './battery/CustomRange';
-import { batteryStatus, healthIsConstant, usefulEta } from './battery/status';
+import { batteryStatus, capacityIsMeasured, usefulEta } from './battery/status';
 import { PRESETS } from './led/presets';
 import { useBoostStore } from '@/stores/boost';
 import { useCapabilitiesStore, type Capabilities } from '@/stores/capabilities';
@@ -180,11 +180,23 @@ describe('battery condition', () => {
     expect(at(0, 100, true, [0, 0])).toEqual({ kind: 'full' });
   });
 
-  it('does not pass a firmware constant off as measured health', () => {
-    const g = sample('full').battery!;
-    expect(healthIsConstant({ ...g, designMah: 5200, fullMah: 5200, cycles: 167 })).toBe(true);
-    expect(healthIsConstant({ ...g, designMah: 5200, fullMah: 5200, cycles: 3 })).toBe(false);
-    expect(healthIsConstant({ ...g, designMah: 5200, fullMah: 4980, cycles: 167 })).toBe(false);
+  it('shows only what the controller measures', () => {
+    const real = sample('full');
+    expect(capacityIsMeasured(real.battery!)).toBe(true);
+
+    // What a real N155A reports: the factory constant after 167 cycles
+    useTelemetryStore.setState({
+      latest: {
+        ...real,
+        battery: { ...real.battery!, designMah: 5200, fullMah: 5200, healthPct: 100, cycles: 167 },
+      },
+    });
+    render(<Battery />);
+    expect(screen.queryByText('battery.gauge.health')).toBeNull();
+    expect(screen.queryByText('battery.gauge.energy')).toBeNull();
+    expect(screen.getByText('battery.gauge.cycles').parentElement!.textContent).toContain('167');
+    expect(screen.getByText('battery.gauge.voltage')).toBeTruthy();
+    expect(screen.getByText('battery.gauge.power_out')).toBeTruthy();
   });
 
   it('hides estimates that mean nothing', () => {
