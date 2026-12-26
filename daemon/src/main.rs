@@ -170,6 +170,34 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
     }
 }
 
+/// Daemons up to 0.6.0 stay alive for up to half a minute after their service has
+/// stopped, socket included. Failing right away meant a restart loop on every update
+fn bind_server() -> Result<IpcServer> {
+    const ATTEMPTS: u32 = 60;
+
+    for attempt in 1..=ATTEMPTS {
+        match IpcServer::bind() {
+            Ok(server) => {
+                if attempt > 1 {
+                    log::info!("IPC socket is free, going on");
+                }
+                return Ok(server);
+            }
+            Err(e) if attempt == ATTEMPTS => {
+                log::error!("Another daemon still holds the IPC socket: {e}");
+                return Err(e).context("Failed to bind IPC server");
+            }
+            Err(e) => {
+                if attempt == 1 {
+                    log::warn!("IPC socket is taken, waiting for the previous daemon to exit: {e}");
+                }
+                thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+    }
+    unreachable!("the last attempt returns")
+}
+
 fn serve_forever(mut server: IpcServer) -> ! {
     loop {
         match server.accept() {
@@ -205,7 +233,11 @@ fn main() -> Result<()> {
     let daemon_state = CurrentSettings::load_or_default();
     telemetry::init(daemon_state.telemetry_enabled, daemon_state.telemetry_client_id);
 
-    let server = IpcServer::bind();
+    // Read-only and gone in a moment, so it may run next to the real daemon
+    let dump_profile = args.iter().any(|a| a == "--dump-profile");
+    // Before anything touches the EC: owning the socket is what keeps two daemons
+    // from driving the same Super I/O ports at once
+    let server = if dump_profile { None } else { Some(bind_server()?) };
 
     let insecure_mode = args.iter().any(|arg| arg == "--insecure");
     let board = services::get_board_name();
@@ -241,10 +273,10 @@ fn main() -> Result<()> {
         telemetry::send(TelemetryData::Unsupported { host: services::get_host_info(), chip });
 
         log::error!("Unsupported motherboard: {board}. Serving Unsupported over IPC.");
-        serve_forever(server.context("Failed to bind IPC server")?);
+        serve_forever(server.context("Nothing to dump for an unsupported board")?);
     };
 
-    if args.iter().any(|a| a == "--dump-profile") {
+    if dump_profile {
         println!("{}", ec::dump_profile(&ec)?);
         return Ok(());
     }
@@ -317,5 +349,5 @@ fn main() -> Result<()> {
 
     metrics::start();
 
-    serve_forever(server.context("Failed to bind IPC server")?);
+    serve_forever(server.context("IPC server is not bound")?);
 }

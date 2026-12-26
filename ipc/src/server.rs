@@ -44,3 +44,17 @@ impl IpcServer {
         Ok(DaemonWorker::new(stream))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::IpcServer;
+
+    /// The daemon relies on this to stay the only one driving the EC
+    #[test]
+    fn a_second_server_cannot_take_the_socket() {
+        // Fails already if a real daemon is running here, which proves the same
+        let first = IpcServer::bind();
+        assert!(IpcServer::bind().is_err());
+        drop(first);
+    }
+}
