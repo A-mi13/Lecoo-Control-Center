@@ -7,7 +7,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
-## [0.4.3-beta] - 2026-12-26
+## [0.5.0] - 2026-12-26
 
 Synced with upstream `0.6.0`. Also the first release to carry everything listed
 under `0.3.0-beta`: that tag was pushed, but its build failed and no installer
@@ -16,6 +16,22 @@ was ever published.
 > **Upgrading:** run the MSI, it replaces the app and the service together. The
 > IPC protocol changed, so an old daemon and a new GUI (or the other way round)
 > won't talk to each other. Your settings carry over, including the charge limit.
+
+### Redesigned
+- **A new look, built for people rather than developers.** Plain wording instead
+  of "daemon" and "IPC", normal sentences instead of tiny capitals, a type size
+  that can be read, and colours that keep their contrast in both themes.
+- **Overview** fits on one screen: temperature or fan speed on one labelled
+  chart, and the battery with its limit.
+- **Battery**: presets in one row, a custom range set right on the battery bar or
+  typed in as numbers. Nothing is applied before you press Apply.
+- **Power**: three large profile cards.
+- **Keyboard**: a drawing of the actual keyboard that lights up with the slider.
+- **LED ring**: a preview on the laptop's power button, the running effect is
+  marked, everything is translated.
+- **Fans**: a countdown ring for the boost.
+- Works with the keyboard alone, with screen readers and in Windows contrast
+  themes. The focus used to be invisible in the dark theme.
 
 ### Added
 - **Battery condition**: what the battery is doing right now in plain words, a
@@ -49,6 +65,9 @@ was ever published.
 - The EC is not sampled in Modern Standby. The charge limit is re-checked once a
   minute; upstream does it on every sample, which is every few seconds while the
   window is open.
+- A minimized window no longer polls the sensors, and the LED preview, which kept
+  a fifth of a CPU core busy, now plays for a few seconds at a fraction of that.
+- The "History window" setting is gone, the chart always covers 30 minutes.
 - Launching the app a second time brings up the running window instead of
   starting another copy.
 - All Rust crates and npm packages updated: React 19, Vite 8, Tailwind 4,
@@ -70,6 +89,7 @@ was ever published.
 - The Tab key applied whatever a slider showed when the focus passed over it.
 - **Settings that did nothing.** "Start minimized", "Show tray icon",
   "Temperature unit" and "Auto-check updates" were stored and never used.
+- Fan modes set outside the app (Turbo, a fixed speed) were shown as "Full".
 - **The temperature chart was drawn in black.** A canvas can't resolve CSS
   variables. Time labels now follow the language too.
 - **A running LED animation reopened as "Smooth"** and was replaced by it on the
@@ -95,7 +115,7 @@ was ever published.
 
 ## [0.3.0-beta] - 2026-08-07
 
-_Tagged, but never published: the release build failed. Shipped with 0.4.3-beta._
+_Tagged, but never published: the release build failed. Shipped with 0.5.0._
 
 A bug-hunt release. Two review passes over the GUI, the daemon and the IPC
 layer turned up a batch of real defects — several of them silent, where the app

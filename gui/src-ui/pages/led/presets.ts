@@ -126,22 +126,20 @@ export const BRIGHTNESS_OPTIONS: { label: string; value: Brightness }[] = [
   { label: '100%', value: 'Max100Percent' },
 ];
 
-export const STEP_OPTIONS: { label: string; value: Step }[] = [
-  { label: 'Slow', value: 'Slow' },
-  { label: 'Medium', value: 'Medium' },
-  { label: 'Fast', value: 'Fast' },
-  { label: 'Instant', value: 'Instant' },
-];
+export const STEP_OPTIONS: Step[] = ['Slow', 'Medium', 'Fast', 'Instant'];
 
-export const DELAY_OPTIONS: { label: string; value: Delay }[] = [
-  { label: '15ms', value: 'Ms15' },
-  { label: '125ms', value: 'Ms125' },
-  { label: '250ms', value: 'Ms250' },
-  { label: '0.5s', value: 'Sec0_5' },
-  { label: '1s', value: 'Sec1' },
-  { label: '2s', value: 'Sec2' },
-  { label: '4s', value: 'Sec4' },
-];
+export const DELAY_OPTIONS: Delay[] = ['Ms15', 'Ms125', 'Ms250', 'Sec0_5', 'Sec1', 'Sec2', 'Sec4'];
+
+/** null for a hand-made config. */
+export function presetOf(c: BreathConfig): PresetName | null {
+  return (
+    PRESET_ORDER.find((name) =>
+      (Object.keys(PRESETS[name]) as (keyof BreathConfig)[]).every(
+        (k) => PRESETS[name][k] === c[k],
+      ),
+    ) ?? null
+  );
+}
 
 // Numeric values for the live preview only (the daemon doesn't expose timings;
 // these are best-effort approximations to make the simulated breath feel close).

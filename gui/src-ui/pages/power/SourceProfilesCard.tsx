@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
+import { ErrorLine } from '@/components/Page';
 import { Segment } from '@/components/Segment';
 import { useAdoptSettings, type DaemonSettings } from '@/hooks/useDaemonSettings';
 
@@ -46,25 +47,25 @@ export function SourceProfilesCard({ profiles, settings, refresh }: Props) {
 
   const options = [
     { value: KEEP, label: t('power.source.keep') },
-    ...profiles.map((p) => ({ value: p, label: t(`overview.profile.${p.toLowerCase()}`) })),
+    ...profiles.map((p) => ({ value: p, label: t(`power.profile.${p.toLowerCase()}`) })),
   ];
 
   return (
     <Card title={t('power.source.title')}>
-      <p className="text-sm text-text mb-3">{t('power.source.body')}</p>
       {(['ac', 'battery'] as const).map((source) => (
-        <div key={source} className="flex items-center justify-between gap-3 flex-wrap py-1.5">
-          <span className="text-xs text-mute">{t(`power.source.${source}`)}</span>
+        <div key={source} className="flex items-center justify-between gap-3 py-1.5">
+          <span className="text-sm text-text">{t(`power.source.${source}`)}</span>
           <Segment
+            label={t(`power.source.${source}`)}
             options={options}
             value={rule?.[source] ?? null}
             onChange={(p) => apply(source, p)}
-            disabled={busy || !rule}
-            size="sm"
+            busy={busy || !rule}
           />
         </div>
       ))}
-      {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
+      <p className="text-sm text-mute mt-2">{t('power.source.body')}</p>
+      <ErrorLine>{err}</ErrorLine>
     </Card>
   );
 }

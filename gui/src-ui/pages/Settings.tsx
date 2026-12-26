@@ -1,17 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
+import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
+import { ErrorLine, Page } from '@/components/Page';
 import { Segment } from '@/components/Segment';
-import { Toggle } from '@/components/Toggle';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { Toggle } from '@/components/Toggle';
 import { useAppVersion } from '@/hooks/useAppVersion';
 import { useConnectionStatus, type ConnectionStatus } from '@/hooks/useConnectionStatus';
 import { useDaemonSettings } from '@/hooks/useDaemonSettings';
+import { useCapabilitiesStore } from '@/stores/capabilities';
 import {
   useSettingsStore,
-  type HistoryWindow,
   type Language,
   type PollInterval,
   type TempUnit,
@@ -23,17 +25,17 @@ const LANGS: { value: Language; label: string }[] = [
   { value: 'ru', label: 'Русский' },
   { value: 'zh', label: '中文' },
 ];
-
+const POLL_SECONDS: PollInterval[] = [3, 5, 10];
 const REPO_URL = 'https://github.com/A-mi13/Lecoo-Control-Center';
 
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const guiVersion = useAppVersion();
+  const status = useConnectionStatus();
+  const board = useCapabilitiesStore((s) => s.caps?.board);
 
   // Subscribe to each setting individually so unrelated changes don't
-  // rerender the whole page. Pulling the whole store with useSettingsStore()
-  // also gave us a non-stable `set` reference on every render which was a
-  // foot-gun for any useEffect that mentioned it.
+  // rerender the whole page.
   const language = useSettingsStore((s) => s.language);
   const tempUnit = useSettingsStore((s) => s.tempUnit);
   const launchAtStartup = useSettingsStore((s) => s.launchAtStartup);
@@ -41,12 +43,11 @@ export default function Settings() {
   const closeToTray = useSettingsStore((s) => s.closeToTray);
   const showTrayIcon = useSettingsStore((s) => s.showTrayIcon);
   const pollIntervalSec = useSettingsStore((s) => s.pollIntervalSec);
-  const historyWindowMin = useSettingsStore((s) => s.historyWindowMin);
   const autoCheckUpdates = useSettingsStore((s) => s.autoCheckUpdates);
   const verboseLogging = useSettingsStore((s) => s.verboseLogging);
+  // Writing to the store is all it takes: useStartupSync() follows it app-wide.
   const setSetting = useSettingsStore((s) => s.set);
 
-  const status = useConnectionStatus();
   const { settings: daemon, refresh: refreshDaemon } = useDaemonSettings();
   const [statsBusy, setStatsBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -62,33 +63,24 @@ export default function Settings() {
       .catch(() => {});
   }, []);
 
-  // The persisted poll interval, history window and log level are pushed by
-  // useStartupSync() in App.tsx — app-wide, so they apply on launch instead of
-  // only once this page has been opened.
-
   // Sync settings.language with whatever i18next actually resolved to.
   // Without this the UI can render Russian (because the browser detector
-  // picked it) while the Settings segment still shows English from the
-  // default-initialised store. Cheap, runs once per mount.
+  // picked it) while the control still shows English from the
+  // default-initialised store.
   useEffect(() => {
-    const resolved = (i18n.resolvedLanguage ?? i18n.language ?? '').toLowerCase().split('-')[0];
-    if ((resolved === 'en' || resolved === 'ru' || resolved === 'zh') && resolved !== language) {
-      setSetting('language', resolved as Language);
-    }
+    const resolved = LANGS.find((l) => l.value === i18n.resolvedLanguage)?.value;
+    if (resolved && resolved !== language) setSetting('language', resolved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [i18n.resolvedLanguage]);
 
-  async function applyLanguage(lang: Language) {
-    setSetting('language', lang);
-    try {
-      await i18n.changeLanguage(lang);
-    } catch (e) {
-      console.error('changeLanguage failed', e);
-    }
+  function flashToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2500);
   }
 
-  function applyTempUnit(u: TempUnit) {
-    setSetting('tempUnit', u);
+  async function applyLanguage(lang: Language) {
+    setSetting('language', lang);
+    await i18n.changeLanguage(lang);
   }
 
   async function applyAutostart(enable: boolean) {
@@ -96,7 +88,6 @@ export default function Settings() {
     try {
       await invoke('set_autostart', { enable });
     } catch (e) {
-      console.error('set_autostart failed', e);
       setSetting('launchAtStartup', !enable);
       flashToast(String(e));
     }
@@ -114,343 +105,228 @@ export default function Settings() {
     }
   }
 
-  async function openLogs() {
-    try {
-      await invoke('open_logs_dir');
-    } catch (e) {
-      console.error('open_logs_dir failed', e);
-    }
-  }
-
   async function copyDiagnostics() {
     try {
-      const bundle = await invoke<string>('get_diagnostics_bundle');
-      try {
-        // navigator.clipboard works in Tauri 2 webview without a separate
-        // plugin permission, but fall back to a hidden textarea selection
-        // if the user's environment blocks it.
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(bundle);
-        } else {
-          legacyCopy(bundle);
-        }
-        flashToast(t('settings.diagnostics.copied'));
-      } catch (e) {
-        console.error('clipboard write failed, trying fallback', e);
-        legacyCopy(bundle);
-        flashToast(t('settings.diagnostics.copied'));
-      }
+      await navigator.clipboard.writeText(await invoke<string>('get_diagnostics_bundle'));
+      flashToast(t('settings.support.copied'));
     } catch (e) {
       console.error('copy diagnostics failed', e);
-      flashToast(t('settings.diagnostics.copy_failed'));
+      flashToast(t('settings.support.copy_failed'));
     }
-  }
-
-  function legacyCopy(text: string) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.left = '-9999px';
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand('copy');
-    } finally {
-      document.body.removeChild(ta);
-    }
-  }
-
-  function flashToast(msg: string) {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2000);
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      <header>
-        <h1 className="text-2xl font-semibold text-text-strong tracking-tight">
-          {t('nav.settings')}
-        </h1>
-      </header>
-
+    <Page title={t('nav.settings')}>
       <Card title={t('settings.appearance')}>
         <Row label={t('settings.field.theme')}>
           <ThemeToggle />
         </Row>
         <Row label={t('settings.field.language')}>
-          <Segment options={LANGS} value={language} onChange={applyLanguage} size="sm" />
+          <Segment
+            label={t('settings.field.language')}
+            options={LANGS}
+            value={language}
+            onChange={applyLanguage}
+          />
         </Row>
         <Row label={t('settings.field.temp_unit')}>
-          <Segment
+          <Segment<TempUnit>
+            label={t('settings.field.temp_unit')}
             options={[
-              { value: 'celsius' as const, label: t('settings.temp.celsius') },
-              { value: 'fahrenheit' as const, label: t('settings.temp.fahrenheit') },
+              { value: 'celsius', label: '°C' },
+              { value: 'fahrenheit', label: '°F' },
             ]}
             value={tempUnit}
-            onChange={applyTempUnit}
-            size="sm"
+            onChange={(u) => setSetting('tempUnit', u)}
           />
         </Row>
       </Card>
 
       <Card title={t('settings.behavior')}>
-        <Row label={t('settings.field.launch_at_startup')}>
-          <Toggle checked={launchAtStartup} onChange={applyAutostart} />
-        </Row>
-        <Row label={t('settings.field.start_minimized')}>
-          <Toggle
-            checked={startMinimized}
-            onChange={(v) => setSetting('startMinimized', v)}
-          />
-        </Row>
-        <Row label={t('settings.field.close_to_tray')}>
-          <Toggle
-            // Without a tray icon there'd be no way to get the window back,
-            // so closing always quits then (see ShellPrefs in Rust).
-            checked={closeToTray && showTrayIcon}
-            onChange={(v) => setSetting('closeToTray', v)}
-            disabled={!showTrayIcon}
-          />
-        </Row>
-        <Row label={t('settings.field.show_tray_icon')}>
-          <Toggle
-            checked={showTrayIcon}
-            onChange={(v) => setSetting('showTrayIcon', v)}
-          />
-        </Row>
+        <ToggleRow
+          label={t('settings.field.launch_at_startup')}
+          checked={launchAtStartup}
+          onChange={applyAutostart}
+        />
+        <ToggleRow
+          label={t('settings.field.start_minimized')}
+          checked={startMinimized}
+          onChange={(v) => setSetting('startMinimized', v)}
+        />
+        <ToggleRow
+          label={t('settings.field.close_to_tray')}
+          // Without a tray icon there'd be no way to get the window back,
+          // so closing always quits then (see ShellPrefs in Rust).
+          hint={showTrayIcon ? undefined : t('settings.close_needs_tray')}
+          checked={closeToTray && showTrayIcon}
+          onChange={(v) => setSetting('closeToTray', v)}
+          disabled={!showTrayIcon}
+        />
+        <ToggleRow
+          label={t('settings.field.show_tray_icon')}
+          checked={showTrayIcon}
+          onChange={(v) => setSetting('showTrayIcon', v)}
+        />
       </Card>
 
-      <Card title={t('settings.telemetry_group')}>
+      <Card title={t('settings.sensors')}>
         <Row label={t('settings.field.poll_interval')}>
           <Segment
-            options={[
-              { value: 3 as PollInterval, label: t('settings.poll.3') },
-              { value: 5 as PollInterval, label: t('settings.poll.5') },
-              { value: 10 as PollInterval, label: t('settings.poll.10') },
-            ]}
+            label={t('settings.field.poll_interval')}
+            options={POLL_SECONDS.map((s) => ({ value: s, label: t('settings.seconds', { s }) }))}
             value={pollIntervalSec}
             onChange={(v) => setSetting('pollIntervalSec', v)}
-            size="sm"
-          />
-        </Row>
-        <Row label={t('settings.field.history_window')}>
-          <Segment
-            options={[
-              { value: 5 as HistoryWindow, label: t('settings.history.5') },
-              { value: 30 as HistoryWindow, label: t('settings.history.30') },
-              { value: 120 as HistoryWindow, label: t('settings.history.120') },
-            ]}
-            value={historyWindowMin}
-            onChange={(v) => setSetting('historyWindowMin', v)}
-            size="sm"
           />
         </Row>
       </Card>
 
       <Card title={t('settings.updates_group')}>
-        <Row label={t('settings.field.auto_check_updates')}>
-          <Toggle
-            checked={autoCheckUpdates}
-            onChange={(v) => setSetting('autoCheckUpdates', v)}
-          />
-        </Row>
-        <UpdateChecker t={t} />
+        <ToggleRow
+          label={t('settings.field.auto_check_updates')}
+          checked={autoCheckUpdates}
+          onChange={(v) => setSetting('autoCheckUpdates', v)}
+        />
+        <UpdateChecker />
       </Card>
 
-      <Card title={t('settings.daemon_group')}>
-        <DaemonRow label={t('settings.daemon.status')} value={daemonStatusLabel(status, t)} />
-        <DaemonRow
-          label={t('settings.daemon.version')}
-          value={formatDaemonVersion(status)}
+      <Card title={t('settings.privacy')}>
+        <ToggleRow
+          label={t('settings.field.usage_stats')}
+          hint={t('settings.usage_stats_hint')}
+          checked={daemon?.telemetryEnabled ?? false}
+          onChange={applyUsageStats}
+          disabled={!daemon || statsBusy}
         />
-        <DaemonRow label={t('settings.daemon.gui_version')} value={guiVersion} />
-        <DaemonRow
-          label={t('settings.daemon.pipe')}
-          value={t('settings.daemon.endpoint_value')}
-        />
-        <Row label={t('settings.field.usage_stats')} hint={t('settings.daemon.usage_stats_hint')}>
-          <Toggle
-            checked={daemon?.telemetryEnabled ?? false}
-            onChange={applyUsageStats}
-            disabled={!daemon || statsBusy}
-            label={t('settings.field.usage_stats')}
-          />
-        </Row>
       </Card>
 
-      <Card title={t('settings.diagnostics_group')}>
-        <Row label={t('settings.field.verbose_logging')}>
-          <Toggle checked={verboseLogging} onChange={(v) => setSetting('verboseLogging', v)} />
-        </Row>
-        <p className="text-[11px] font-mono text-mute -mt-1">
-          {t('settings.diagnostics.verbose_hint')}
-        </p>
-        <div className="flex gap-2 mt-3 flex-wrap">
-          <button
-            type="button"
-            onClick={openLogs}
-            className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wide rounded-md border border-border text-text hover:border-accent hover:text-accent transition"
-          >
-            {t('settings.diagnostics.open_logs')}
-          </button>
-          <button
-            type="button"
-            onClick={copyDiagnostics}
-            className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wide rounded-md bg-accent text-white"
-          >
-            {t('settings.diagnostics.copy_bundle')}
-          </button>
-        </div>
+      <Card>
+        <details>
+          <summary className="text-sm font-semibold text-strong w-fit rounded">
+            {t('settings.support.title')}
+          </summary>
+          <div className="mt-3">
+            <ToggleRow
+              label={t('settings.field.verbose_logging')}
+              hint={t('settings.support.verbose_hint')}
+              checked={verboseLogging}
+              onChange={(v) => setSetting('verboseLogging', v)}
+            />
+            <dl className="text-sm mt-1">
+              {[
+                [t('settings.support.app'), guiVersion],
+                [t('settings.support.service'), serviceLabel(status, t)],
+                [t('settings.support.board'), board ?? '—'],
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-4 py-1.5">
+                  <dt className="text-text">{label}</dt>
+                  <dd className="font-semibold text-strong">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex gap-2 mt-3">
+              <Button onClick={copyDiagnostics}>{t('settings.support.copy')}</Button>
+              <Button
+                onClick={() => invoke('open_logs_dir').catch((e) => flashToast(String(e)))}
+              >
+                {t('settings.support.open_logs')}
+              </Button>
+            </div>
+          </div>
+        </details>
       </Card>
 
       <Card title={t('settings.about_group')}>
-        <div className="flex items-start gap-3">
-          <div
-            className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center text-white font-semibold text-xl"
-            style={{
-              background:
-                'linear-gradient(135deg, var(--color-accent), var(--color-purple))',
-            }}
+        <p className="text-sm text-text">{t('settings.about.tagline')}</p>
+        <p className="text-sm text-mute mt-1">
+          {t('settings.about.version', { v: guiVersion })}{' '}
+          <button
+            type="button"
+            onClick={() => openExternal(REPO_URL).catch((e) => console.error(e))}
+            className="text-accent-text underline-offset-2 hover:underline rounded"
           >
-            L
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-sm font-semibold text-text-strong">
-              {t('app.name')}
-            </div>
-            <div className="text-xs text-mute font-mono">
-              {guiVersion} · {t('settings.about.license')}
-            </div>
-            <p className="text-sm text-text mt-1.5">{t('settings.about.tagline')}</p>
-            <button
-              type="button"
-              onClick={() => {
-                openExternal(REPO_URL).catch((e) => console.error(e));
-              }}
-              className="mt-2 text-xs font-mono text-accent hover:underline"
-            >
-              {t('settings.about.github')} ↗
-            </button>
-          </div>
-        </div>
+            {t('settings.about.github')}
+          </button>
+        </p>
       </Card>
 
-      {toast ? (
-        <div
-          role="status"
-          className="fixed bottom-6 right-6 bg-bg-elev border border-border rounded-md px-3 py-2 text-xs font-mono text-text-strong shadow-lg z-50"
-        >
-          {toast}
-        </div>
-      ) : null}
-    </div>
+      <div
+        role="status"
+        className={
+          toast
+            ? 'fixed bottom-6 right-6 bg-card border border-ctl rounded-lg px-4 py-3 text-sm text-strong shadow-lg z-50'
+            : 'sr-only'
+        }
+      >
+        {toast}
+      </div>
+    </Page>
   );
 }
 
-function Row({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  /** Shown under the label, for explaining a disabled control. */
-  hint?: string;
-  children: React.ReactNode;
-}) {
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 flex-wrap py-1.5">
-      <span className="flex flex-col max-w-[70%]">
-        <span className="text-[11px] font-mono uppercase tracking-widest text-mute">
-          {label}
-        </span>
-        {hint ? <span className="text-[11px] text-mute mt-0.5 leading-snug">{hint}</span> : null}
+    <div className="flex items-center justify-between gap-6 min-h-10 py-1">
+      <span>
+        <span className="block text-sm text-text">{label}</span>
+        {hint ? <span className="block text-xs text-mute mt-0.5 max-w-[80ch]">{hint}</span> : null}
       </span>
       {children}
     </div>
   );
 }
 
-function DaemonRow({ label, value }: { label: string; value: string }) {
+function ToggleRow({
+  label,
+  hint,
+  checked,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+}) {
   return (
-    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-border last:border-b-0">
-      <span className="text-[11px] font-mono uppercase tracking-widest text-mute">
-        {label}
-      </span>
-      <span className="text-xs font-mono text-text-strong">{value}</span>
-    </div>
+    <Row label={label} hint={hint}>
+      <Toggle label={label} checked={checked} onChange={onChange} disabled={disabled} />
+    </Row>
   );
 }
 
-function formatDaemonVersion(status: ConnectionStatus): string {
-  if (status.kind !== 'connected') return '—';
-  return status.daemonVersion || '—';
+function serviceLabel(status: ConnectionStatus, t: (k: string) => string): string {
+  if (status.kind === 'connected') return status.daemonVersion || t('connection.connected');
+  return t(`connection.${status.kind}`);
 }
 
-function daemonStatusLabel(status: ConnectionStatus, t: (k: string) => string): string {
-  switch (status.kind) {
-    case 'connected':
-      return t('connection.connected');
-    case 'connecting':
-      return t('connection.connecting');
-    case 'unsupported':
-      return t('connection.unsupported');
-    case 'error':
-      return t('connection.error');
-    case 'disconnected':
-    default:
-      return t('connection.disconnected');
-  }
-}
-
-function UpdateChecker({ t }: { t: (k: string) => string }) {
-  const { result, busy, error: err, check } = useUpdatesStore();
+function UpdateChecker() {
+  const { t } = useTranslation();
+  const { result, busy, error, check } = useUpdatesStore();
 
   return (
-    <div className="flex flex-col gap-2 mt-2">
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={check}
-          disabled={busy}
-          className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wide rounded-md border border-border text-text hover:border-accent hover:text-accent transition disabled:opacity-50"
-        >
-          {busy
-            ? t('settings.updates.checking')
-            : t('settings.updates.check_button')}
-        </button>
+    <div className="mt-2">
+      <div className="flex items-center gap-4">
+        <Button onClick={check} disabled={busy}>
+          {busy ? t('settings.updates.checking') : t('settings.updates.check_button')}
+        </Button>
+        {result ? (
+          <span className="text-sm text-text">
+            {result.updateAvailable
+              ? t('settings.updates.new_available', { v: result.latestVersion })
+              : t('settings.updates.up_to_date')}
+          </span>
+        ) : null}
+        {result?.updateAvailable ? (
+          <Button
+            primary
+            onClick={() => openExternal(result.releaseUrl).catch((e) => console.error(e))}
+          >
+            {t('settings.updates.open_release')}
+          </Button>
+        ) : null}
       </div>
-
-      {result ? (
-        <div className="text-xs font-mono text-text">
-          {result.updateAvailable ? (
-            <>
-              <p className="text-ok">
-                {t('settings.updates.new_available').replace('{{v}}', result.latestVersion)}
-              </p>
-              <p className="text-mute">
-                {t('settings.updates.current').replace('{{v}}', result.currentVersion)}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  openExternal(result.releaseUrl).catch((e) =>
-                    console.error('openExternal failed', e),
-                  );
-                }}
-                className="mt-1 text-accent hover:underline"
-              >
-                {t('settings.updates.open_release')} ↗
-              </button>
-            </>
-          ) : (
-            <p className="text-mute">
-              {t('settings.updates.up_to_date').replace('{{v}}', result.currentVersion)}
-            </p>
-          )}
-        </div>
-      ) : null}
-
-      {err ? <p className="text-xs font-mono text-warn">{err}</p> : null}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

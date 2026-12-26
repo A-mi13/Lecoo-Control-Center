@@ -25,6 +25,14 @@ const daemon = {
   charge: 'full',
 };
 
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    disconnect() {}
+  },
+);
+
 const calls: [string, Args][] = [];
 const invoke = vi.fn(async (cmd: string, args?: Args) => {
   calls.push([cmd, args]);
@@ -37,17 +45,22 @@ const invoke = vi.fn(async (cmd: string, args?: Args) => {
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: Args) => invoke(cmd, args),
 }));
+vi.mock('uplot-react', () => ({ default: () => null }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { resolvedLanguage: 'en' } }),
 }));
 
-import Battery, { rangeFromKey } from './Battery';
+import { MemoryRouter } from 'react-router-dom';
+import Battery from './Battery';
 import Fans from './Fans';
 import LedRing from './LedRing';
 import Power from './Power';
-import { clampRange } from './battery/CustomRange';
+import Keyboard from './Keyboard';
+import Overview from './Overview';
+import { clampRange, rangeFromKey } from './battery/range';
 import { batteryStatus, capacityIsMeasured, usefulEta } from './battery/status';
+import { breathKeyframes } from '@/components/laptop/PowerRing';
 import { PRESETS } from './led/presets';
 import { useBoostStore } from '@/stores/boost';
 import { useCapabilitiesStore, type Capabilities } from '@/stores/capabilities';
@@ -61,6 +74,9 @@ const caps = {
     { index: 'cpu', dutyMax: 220 },
     { index: 'gpu', dutyMax: 220 },
   ],
+  kbdOnOff: true,
+  kbdLevels: true,
+  kbdCustom: true,
   ledOnOff: true,
   ledBrightness: true,
   ledAnimation: true,
@@ -133,51 +149,63 @@ describe('custom charge range', () => {
     expect(rangeFromKey(null)).toBeNull();
   });
 
-  it('sends the range that is on screen', async () => {
-    useTelemetryStore.setState({ latest: sample('preserve:45-65') });
+  it('edits a draft and sends nothing until it is applied', async () => {
     render(<Battery />);
+    expect(screen.queryAllByRole('slider')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('radio', { name: /battery.custom.title/ }));
     const [, to] = screen.getAllByRole('slider');
-    fireEvent.change(to!, { target: { value: '75' } });
-    fireEvent.click(screen.getByRole('button', { name: 'battery.custom.apply' }));
-    await waitFor(() => expect(sent('set_charge_range')).toEqual([{ min: 45, max: 75 }]));
+    fireEvent.change(to!, { target: { value: '90' } });
+    expect(sent('set_charge_range')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.apply' }));
+    await waitFor(() => expect(sent('set_charge_range')).toEqual([{ min: 70, max: 90 }]));
+  });
+
+  it('can be set without dragging anything', async () => {
+    render(<Battery />);
+    fireEvent.click(screen.getByRole('radio', { name: /battery.custom.title/ }));
+    const from = screen.getByRole('spinbutton', { name: 'battery.custom.from' });
+    fireEvent.change(from, { target: { value: '55' } });
+    fireEvent.blur(from);
+    fireEvent.click(screen.getByRole('button', { name: 'common.apply' }));
+    await waitFor(() => expect(sent('set_charge_range')).toEqual([{ min: 55, max: 80 }]));
   });
 
   it('is not offered where the firmware owns the thresholds', () => {
     useCapabilitiesStore.setState({ caps: { ...caps, chargeCustomRange: null } });
     render(<Battery />);
-    expect(screen.queryAllByRole('slider')).toHaveLength(0);
+    expect(screen.queryByRole('radio', { name: /battery.custom.title/ })).toBeNull();
   });
 });
 
 describe('battery condition', () => {
-  it('caps health at 100 and hides without a gauge', () => {
-    const { unmount } = render(<Battery />);
-    expect(screen.getByText('battery.gauge.health').parentElement!.textContent).toContain('100%');
-    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('71');
-    unmount();
-
+  it('works on a board without a gauge', () => {
     useTelemetryStore.setState({ latest: { ...sample('full'), battery: null } });
     render(<Battery />);
-    expect(screen.queryByText('battery.gauge.title')).toBeNull();
+    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('71');
+    expect(screen.getByText('battery.status.discharging')).toBeTruthy();
+    expect(screen.queryByText('battery.fact.cycles')).toBeNull();
   });
 
   it('explains what the battery is doing', () => {
-    const base = sample('full').battery!;
-    const at = (currentMa: number, soc: number, ac: boolean | null, limit = [70, 80]) =>
-      batteryStatus({
-        gauge: { ...base, currentMa },
-        soc,
-        acConnected: ac,
-        limitMin: limit[0]!,
-        limitMax: limit[1]!,
-      });
-    expect(at(1200, 50, true)).toEqual({ kind: 'charging', toLimit: true });
-    expect(at(1200, 50, true, [0, 0])).toEqual({ kind: 'charging', toLimit: false });
-    expect(at(-900, 50, false)).toEqual({ kind: 'discharging' });
-    expect(at(0, 80, true)).toEqual({ kind: 'held' });
-    expect(at(0, 74, true)).toEqual({ kind: 'held' });
-    expect(at(0, 50, true)).toEqual({ kind: 'idle' });
-    expect(at(0, 100, true, [0, 0])).toEqual({ kind: 'full' });
+    const at = (
+      currentMa: number | null,
+      soc: number,
+      acConnected: boolean | null,
+      [limitMin, limitMax]: [number, number] = [70, 80],
+    ) => batteryStatus({ currentMa, soc, acConnected, limitMin, limitMax });
+    expect(at(1200, 50, true)).toBe('charging');
+    expect(at(-900, 50, false)).toBe('discharging');
+    expect(at(0, 80, true)).toBe('held');
+    expect(at(0, 74, true)).toBe('held');
+    expect(at(0, 50, true)).toBe('idle');
+    expect(at(0, 100, true, [0, 0])).toBe('full');
+    // No gauge: the adapter and the limit are all there is to go by
+    expect(at(null, 74, true)).toBe('charging');
+    expect(at(null, 80, true)).toBe('held');
+    expect(at(null, 50, false)).toBe('discharging');
+    expect(at(null, 50, null)).toBe('idle');
   });
 
   it('shows only what the controller measures', () => {
@@ -192,11 +220,10 @@ describe('battery condition', () => {
       },
     });
     render(<Battery />);
-    expect(screen.queryByText('battery.gauge.health')).toBeNull();
-    expect(screen.queryByText('battery.gauge.energy')).toBeNull();
-    expect(screen.getByText('battery.gauge.cycles').parentElement!.textContent).toContain('167');
-    expect(screen.getByText('battery.gauge.voltage')).toBeTruthy();
-    expect(screen.getByText('battery.gauge.power_out')).toBeTruthy();
+    expect(screen.queryByText('battery.fact.health')).toBeNull();
+    expect(screen.queryByText('battery.fact.energy')).toBeNull();
+    expect(screen.getByText('battery.fact.cycles').parentElement!.textContent).toContain('167');
+    expect(screen.getByText('battery.fact.voltage')).toBeTruthy();
   });
 
   it('hides estimates that mean nothing', () => {
@@ -209,14 +236,34 @@ describe('battery condition', () => {
 describe('LED ring page', () => {
   it('shows the sleep effect stored in the daemon and changes only that one', async () => {
     render(<LedRing />);
-    const sleep = screen.getByRole('button', { name: 'led.preset.sleep' });
-    await waitFor(() => expect(sleep.className).toContain('bg-accent'));
+    const sleep = screen.getByRole<HTMLSelectElement>('combobox', { name: 'led.sleep.title' });
+    await waitFor(() => expect(sleep.value).toBe('sleep'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'led.sleep.off' }));
+    fireEvent.change(sleep, { target: { value: 'off' } });
     await waitFor(() =>
       expect(sent('set_led_on_sleep')).toEqual([{ mode: { kind: 'custom', value: 0 } }]),
     );
     expect(sent('set_led_mode')).toHaveLength(0);
+  });
+
+  it('marks the running preset, and none for a hand-made one', async () => {
+    daemon.ledMode = 'Animation';
+    daemon.ledConfig = PRESETS.toxic;
+    const { unmount } = render(<LedRing />);
+    const toxic = await screen.findByRole('radio', { name: 'led.preset.toxic' });
+    expect(toxic.getAttribute('aria-checked')).toBe('true');
+    unmount();
+
+    daemon.ledConfig = { ...PRESETS.toxic, max_brightness: 'Max25Percent' };
+    render(<LedRing />);
+    const again = await screen.findByRole('radio', { name: 'led.preset.toxic' });
+    await waitFor(() => expect(again.getAttribute('aria-checked')).toBe('false'));
+  });
+
+  it('never flashes the preview more than three times a second', () => {
+    for (const config of Object.values(PRESETS)) {
+      expect(breathKeyframes(config).duration).toBeGreaterThanOrEqual(1000 / 3);
+    }
   });
 
   it('turns the overheat alarm on with the threshold on screen, then off', async () => {
@@ -239,8 +286,7 @@ describe('LED ring page', () => {
     daemon.ledMode = 'Animation';
     daemon.ledConfig = PRESETS.toxic;
     render(<LedRing />);
-    await screen.findByText('led.animation.builder');
-    fireEvent.click(screen.getAllByRole('button', { name: '100%' })[0]!);
+    fireEvent.click(await screen.findByRole('radio', { name: '100%' }));
     await waitFor(() =>
       expect(sent('set_led_mode')).toEqual([
         { mode: { kind: 'animation', config: { ...PRESETS.toxic, max_brightness: 'Max100Percent' } } },
@@ -252,11 +298,11 @@ describe('LED ring page', () => {
 describe('fan boost', () => {
   it('counts down and picking a mode ends it', async () => {
     render(<Fans />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'fans.boost.minutes' })[1]!);
+    fireEvent.click(screen.getAllByRole('button', { name: 'common.minutes' })[1]!);
     expect((await screen.findByRole('timer')).textContent).toBe('3:00');
     expect(sent('boost_fans')).toEqual([{ seconds: 180 }]);
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'fans.mode.auto' })[0]!);
+    fireEvent.click(screen.getAllByRole('radio', { name: 'fans.mode.full' })[0]!);
     await waitFor(() => expect(screen.queryByRole('timer')).toBeNull());
   });
 });
@@ -274,12 +320,56 @@ it('follows the boost the daemon reports, also one started before the app', () =
 
 it('changes the rule for one power source without losing the other', async () => {
   render(<Power />);
-  const perf = screen.getAllByRole('button', { name: 'overview.profile.performance' })[1]!;
-  await waitFor(() => expect((perf as HTMLButtonElement).disabled).toBe(false));
+  // The big card first, then the plugged-in rule
+  const perf = screen.getAllByRole('radio', { name: /power.profile.performance/ })[1]!;
+  await waitFor(() =>
+    expect(perf.closest('[role=radiogroup]')!.getAttribute('aria-busy')).toBeNull(),
+  );
   fireEvent.click(perf);
   await waitFor(() =>
     expect(sent('set_source_profiles')).toEqual([{ ac: 'Performance', battery: 'Silent' }]),
   );
+});
+
+describe('keyboard use', () => {
+  it('moves through a group with the arrows and leaves it with Tab', async () => {
+    render(<Keyboard />);
+    const off = screen.getByRole('radio', { name: 'keyboard.presets.off' });
+    await waitFor(() => expect(off.getAttribute('aria-checked')).toBe('true'));
+    expect(screen.getAllByRole('radio').filter((r) => r.tabIndex === 0)).toEqual([off]);
+
+    fireEvent.keyDown(off, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(sent('set_keyboard_backlight')).toEqual([{ level: { kind: 'low' } }]),
+    );
+  });
+
+  it('does not apply a slider the focus only passes over', async () => {
+    render(<Keyboard />);
+    const slider = screen.getByRole('slider');
+    await waitFor(() => expect((slider as HTMLInputElement).disabled).toBe(false));
+    fireEvent.keyUp(slider, { key: 'Tab' });
+    expect(sent('set_keyboard_backlight')).toHaveLength(0);
+    fireEvent.keyUp(slider, { key: 'ArrowRight' });
+    await waitFor(() => expect(sent('set_keyboard_backlight')).toHaveLength(1));
+  });
+});
+
+it('shows fan modes set elsewhere for what they are', async () => {
+  daemon.fanModeCpu = 'Custom';
+  render(<Fans />);
+  await screen.findByText('fans.description.custom');
+  daemon.fanModeCpu = 'Auto';
+});
+
+it('renders the overview and leads to the battery page', () => {
+  render(
+    <MemoryRouter>
+      <Overview />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('link').getAttribute('href')).toBe('/battery');
+  expect(screen.getByText('overview.cpu_fan')).toBeTruthy();
 });
 
 it('converts temperatures', () => {

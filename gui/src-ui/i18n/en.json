@@ -2,201 +2,130 @@
   "app": {
     "name": "Lecoo Control Center"
   },
+  "window": {
+    "minimize": "Minimize",
+    "maximize": "Maximize or restore",
+    "close": "Close"
+  },
+  "tray": {
+    "open": "Open window",
+    "quit": "Quit"
+  },
   "nav": {
-    "hardware": "Hardware",
+    "hardware": "Control",
     "lighting": "Lighting",
     "overview": "Overview",
     "fans": "Fans",
     "power": "Power",
     "battery": "Battery",
     "keyboard": "Keyboard",
-    "led": "LED Ring",
+    "led": "LED ring",
     "settings": "Settings"
+  },
+  "common": {
+    "rpm": "rpm",
+    "minutes": "{{m}} min",
+    "apply": "Apply",
+    "cancel": "Cancel",
+    "reading_state": "Reading the current setting…"
   },
   "overview": {
     "title": "Overview",
-    "subtitle": "live telemetry",
-    "updated": "updated {{secs}}s ago",
-    "no_data": "no data yet — waiting for daemon",
-    "profile": {
-      "silent": "Silent",
-      "default": "Default",
-      "performance": "Performance"
-    },
-    "stat": {
-      "cpu": "CPU temp",
-      "system": "System temp",
-      "cpu_fan": "CPU fan",
-      "gpu_fan": "GPU fan",
-      "range": "min {{min}} · max {{max}}"
-    },
+    "no_data": "Waiting for data from the service…",
+    "stale": "No fresh data for a while",
+    "cpu": "CPU",
+    "system": "System",
+    "cpu_fan": "CPU fan",
+    "gpu_fan": "GPU fan",
+    "range_note": "{{min}}–{{max}} since start",
     "chart": {
-      "title": "Temperatures",
-      "range": {
-        "30s": "30s",
-        "60s": "60s",
-        "5m": "5m",
-        "30m": "30m"
-      }
+      "show": "Show on the chart",
+      "temp": "Temperature",
+      "fans": "Fan speed",
+      "period": "Period"
     },
-    "fans": {
-      "title": "Fans"
-    },
-    "battery": {
-      "title": "Battery",
-      "charging": "Charging",
-      "at_limit": "At charge limit",
-      "plugged": "Plugged in",
-      "on_battery": "On battery",
-      "unknown": "Power status unknown",
-      "limit_mark": "Limit"
-    }
-  },
-  "led": {
-    "title": "LED Ring",
-    "subtitle": "Power button ring around the chassis",
-    "auto": {
-      "title": "Auto",
-      "body": "The EC drives the LED based on system state (power, charge, sleep). Choose Static or Animation to override."
-    },
-    "static": {
-      "title": "Static brightness"
-    },
-    "animation": {
-      "preview": "Preview",
-      "builder": "Custom breath",
-      "presets": "Presets"
-    },
-    "field": {
-      "max_brightness": "Max brightness",
-      "step_up": "Step up",
-      "step_down": "Step down",
-      "delay_at_max": "Hold at max",
-      "delay_at_min": "Hold at min"
-    },
-    "preset": {
-      "smooth": "Smooth",
-      "sleep": "Sleep",
-      "alert": "Alert",
-      "zen": "Zen",
-      "ping": "Ping",
-      "energetic": "Energetic",
-      "warning": "Warning",
-      "vacuum": "Vacuum",
-      "panic": "Panic",
-      "sonar": "Sonar",
-      "toxic": "Toxic"
-    },
-    "unsupported": "The LED ring isn't supported on this board ({{board}}).",
-    "mode": {
-      "auto": "Auto",
-      "static": "Static",
-      "animation": "Animation"
-    },
-    "sleep": {
-      "title": "While asleep",
-      "body": "What the ring shows while the laptop sleeps. It always goes dark on shutdown and hibernation.",
-      "off": "Off"
-    },
-    "overheat": {
-      "title": "Overheat alarm",
-      "body": "The ring flashes when the CPU reaches {{temp}}. It only warns: cooling stays with the controller. Checked at least once a minute.",
-      "test": "Test"
-    }
+    "held": "Holding at {{max}}%"
   },
   "fans": {
     "title": "Fans",
-    "subtitle": "EC-managed cooling",
-    "live_temp": "Live temperature",
-    "live_rpm": "Live RPM",
-    "cpu_temp": "CPU temp",
-    "sys_temp": "System temp",
-    "mode_title": "Fan mode",
+    "unsupported": "Fan control isn't supported on this board ({{board}}).",
     "mode": {
       "auto": "Auto",
-      "full": "Full"
+      "full": "Maximum"
     },
     "description": {
-      "auto": "The Embedded Controller picks fan speeds from its built-in thermal table based on the active power profile.",
-      "full": "Forces the fan to maximum. The controller takes over again when the laptop sleeps or shuts down."
+      "auto": "The laptop picks the speed by temperature.",
+      "full": "Always at full speed. Loud.",
+      "turbo": "Above the usual maximum, set outside this app.",
+      "custom": "A fixed speed, set outside this app."
     },
-    "unsupported": "Fan control isn't supported on this board ({{board}}).",
     "boost": {
-      "title": "Boost",
-      "body": "Both fans at top speed for a short while, for example to cool down after a game. They return to the selected mode on their own.",
-      "minutes": "{{m}} min",
+      "title": "Cool down now",
+      "body": "Both fans at top speed for a short while, for example after a game. Then they return to the selected mode on their own.",
       "stop": "Stop"
     }
   },
   "power": {
     "title": "Power",
-    "subtitle": "EC power profile",
-    "profile_label": "Profile",
-    "diagnostics": "Diagnostics",
-    "applied_at": "Applied at",
-    "board": "Board",
     "unsupported": "Power profiles aren't supported on this board ({{board}}).",
+    "profile": {
+      "silent": "Silent",
+      "default": "Balanced",
+      "performance": "Performance"
+    },
     "description": {
-      "silent": "Lowest fans, lower TDP — quiet office work.",
-      "default": "Balanced performance and quietness.",
-      "performance": "Unlocked TDP, fans ramp up — gaming, compile, render."
+      "silent": "Less noise, less power",
+      "default": "For everyday work",
+      "performance": "Full power, more noise"
     },
     "source": {
-      "title": "Switch with the power source",
-      "body": "Applied when you plug in or unplug the charger. A profile you pick by hand stays until the next change.",
-      "ac": "Plugged in",
+      "title": "Switch automatically",
+      "ac": "When plugged in",
       "battery": "On battery",
-      "keep": "Don't change"
+      "keep": "Don't change",
+      "body": "A profile you pick by hand stays until the next change of power source."
     }
   },
   "battery": {
     "title": "Battery",
-    "subtitle": "FlexiCharger limits",
-    "limit_label": "Charge limit",
+    "level": "Charge level",
+    "limit_label": "Charge up to",
     "unsupported": "Charge limits aren't supported on this board ({{board}}).",
-    "waiting": "Waiting for the daemon to report supported presets…",
+    "waiting": "Waiting for the service…",
     "preset": {
-      "full": "Full capacity",
-      "high": "High capacity",
-      "balanced": "Balanced",
-      "lifespan": "Maximum lifespan",
-      "desk": "Desk mode",
-      "hold": "Hold charge"
+      "full": "Full",
+      "high": "High",
+      "balanced": "Every day",
+      "lifespan": "Gentle",
+      "desk": "Always plugged in",
+      "hold": "Hold"
     },
     "preset_desc": {
-      "full": "Charge to 100%. Best range, fastest wear.",
-      "high": "Charge to 90–95%. Light protection.",
-      "balanced": "Charge to 70–80%. Default for daily use.",
-      "lifespan": "Limit charging to extend battery lifespan.",
-      "desk": "Charge to 40–50%. Always plugged in.",
-      "hold": "Pause charging and hold the current level."
+      "full": "Longest time on battery, fastest wear.",
+      "high": "Nearly full, a little gentler.",
+      "balanced": "A good balance of battery life and wear.",
+      "lifespan": "Keeps the charge lower so the battery ages slower.",
+      "desk": "For a laptop that rarely leaves the charger.",
+      "hold": "Stops charging and stays at the current level."
     },
     "custom": {
-      "title": "Custom range",
+      "title": "Custom",
+      "note": "Set a range",
       "hint": "Charging starts below the lower value and stops at the upper one.",
       "from": "From",
-      "to": "To",
-      "apply": "Apply"
+      "to": "To"
     },
-    "gauge": {
-      "title": "Condition",
-      "level": "Charge level",
+    "watts": "{{v}} W",
+    "duration": "{{h}} h {{m}} min",
+    "duration_min": "{{m}} min",
+    "fact": {
       "health": "Health",
-      "capacity_of": "{{full}} of {{design}} mAh",
+      "health_value": "{{pct}}%, {{full}} of {{design}} mAh",
       "cycles": "Charge cycles",
-      "cycles_note": "full charges in total",
-      "energy": "Energy left",
-      "watt_hours": "{{v}} Wh",
-      "energy_of": "of {{v}} Wh",
       "voltage": "Voltage",
       "volts": "{{v}} V",
-      "per_cell": "{{v}} V per cell",
-      "watts": "{{v}} W",
-      "duration": "{{h}} h {{m}} min",
-      "duration_min": "{{m}} min",
-      "power_in": "Charging power",
-      "power_out": "Power use",
-      "amps": "{{v}} A"
+      "energy": "Energy left",
+      "watt_hours": "{{v}} of {{full}} Wh"
     },
     "status": {
       "charging": "Charging",
@@ -212,10 +141,9 @@
   },
   "keyboard": {
     "title": "Keyboard",
-    "subtitle": "Backlight brightness",
-    "preset_label": "Preset",
-    "custom_label": "Custom",
-    "preview_label": "Preview",
+    "brightness": "Backlight brightness",
+    "fine": "Fine tuning",
+    "preview": "Keyboard backlight at {{percent}}",
     "presets": {
       "off": "Off",
       "low": "Low",
@@ -224,103 +152,130 @@
     },
     "unsupported": "Keyboard backlight isn't supported on this board ({{board}})."
   },
+  "led": {
+    "title": "LED ring",
+    "subtitle": "Around the power button",
+    "unsupported": "The LED ring isn't supported on this board ({{board}}).",
+    "mode": {
+      "auto": "Auto",
+      "static": "Steady",
+      "animation": "Effect"
+    },
+    "auto_body": "The ring shows power, charging and sleep, as the manufacturer intended.",
+    "no_charge": "In this mode the ring doesn't show charging.",
+    "preview": "Preview of the ring around the power button",
+    "replay": "Play again",
+    "brightness": "Brightness",
+    "tune": "Adjust the effect",
+    "field": {
+      "max_brightness": "Brightness",
+      "step_up": "Fade in",
+      "step_down": "Fade out",
+      "delay_at_max": "Stays lit",
+      "delay_at_min": "Stays dark"
+    },
+    "step": {
+      "slow": "Slowly",
+      "medium": "Medium",
+      "fast": "Fast",
+      "instant": "At once"
+    },
+    "ms": "{{v}} ms",
+    "sec": "{{v}} s",
+    "preset": {
+      "smooth": "Smooth",
+      "sleep": "Sleep",
+      "alert": "Alert",
+      "zen": "Zen",
+      "ping": "Ping",
+      "energetic": "Energetic",
+      "warning": "Warning",
+      "vacuum": "Vacuum",
+      "panic": "Panic",
+      "sonar": "Sonar",
+      "toxic": "Toxic"
+    },
+    "sleep": {
+      "title": "While asleep",
+      "body": "Applies in sleep mode only. The ring goes dark on shutdown and hibernation.",
+      "off": "Off",
+      "other": "Set outside this app"
+    },
+    "overheat": {
+      "title": "Overheat signal",
+      "threshold": "CPU temperature to signal at",
+      "body": "The ring flashes when the CPU gets this hot. Cooling stays with the laptop.",
+      "test": "Test"
+    }
+  },
   "daemon_overlay": {
-    "disconnected_title": "Daemon not reachable",
-    "connecting_title": "Connecting to daemon…",
-    "error_title": "Daemon error",
-    "mismatch_title": "Daemon version mismatch",
-    "body": "Lecoo Control Center talks to a Windows service that needs admin rights to drive the EC. If the service is missing or stopped, the GUI is read-only.",
-    "mismatch_body": "The installed daemon speaks a different IPC protocol version than this GUI. Reinstall both from the same MSI release so they match.",
-    "retry": "Retry now",
+    "disconnected_title": "The service isn't responding",
+    "connecting_title": "Connecting to the service…",
+    "error_title": "The service isn't responding",
+    "mismatch_title": "App and service versions don't match",
+    "body": "A Windows service controls the laptop, this app only talks to it. After an update it can take up to a minute to start. If it doesn't, run these commands as administrator:",
+    "mismatch_body": "Reinstall the app: the program and the service are updated together.",
     "unsupported_title": "This laptop isn't supported yet",
-    "unsupported_body": "The daemon doesn't know this board's registers, so it refuses to write to its controller. Report the details below upstream to help add support."
+    "unsupported_body": "The service doesn't know this board, so it doesn't write anything to its controller. Send the details below to the project's author to help add support.",
+    "retry": "Try again"
+  },
+  "connection": {
+    "disconnected": "Not connected",
+    "connecting": "Connecting…",
+    "connected": "Connected",
+    "error": "No connection",
+    "unsupported": "Unsupported board"
+  },
+  "theme": {
+    "light": "Light",
+    "dark": "Dark",
+    "auto": "As in Windows"
   },
   "settings": {
     "appearance": "Appearance",
-    "behavior": "Behavior",
-    "telemetry_group": "Telemetry",
+    "behavior": "Startup and window",
+    "sensors": "Sensors",
     "updates_group": "Updates",
-    "daemon_group": "Daemon",
-    "diagnostics_group": "Diagnostics",
+    "privacy": "Privacy",
     "about_group": "About",
+    "seconds": "{{s}} s",
+    "close_needs_tray": "Needs the tray icon, closing quits the app without it.",
     "field": {
       "language": "Language",
       "theme": "Theme",
       "temp_unit": "Temperature",
-      "launch_at_startup": "Launch at startup",
+      "launch_at_startup": "Start with Windows",
       "start_minimized": "Start minimized",
-      "close_to_tray": "Close to tray",
-      "show_tray_icon": "Show tray icon",
-      "poll_interval": "Poll interval",
-      "history_window": "History window",
-      "auto_check_updates": "Auto-check updates",
-      "verbose_logging": "Verbose logging",
+      "close_to_tray": "Keep running in the tray when closed",
+      "show_tray_icon": "Tray icon",
+      "poll_interval": "Update every",
+      "auto_check_updates": "Check automatically",
+      "verbose_logging": "Detailed log",
       "usage_stats": "Anonymous statistics"
     },
-    "temp": {
-      "celsius": "°C",
-      "fahrenheit": "°F"
-    },
-    "poll": {
-      "3": "3s",
-      "5": "5s",
-      "10": "10s"
-    },
-    "history": {
-      "5": "5m",
-      "30": "30m",
-      "120": "2h"
-    },
-    "daemon": {
-      "status": "Status",
-      "version": "Version",
-      "gui_version": "GUI version",
-      "pipe": "IPC endpoint",
-      "endpoint_value": "lecoo_ctl_daemon",
-      "usage_stats_hint": "The daemon sends board model, BIOS and CPU, temperatures, applied settings and errors to the original project's author. On by default."
-    },
+    "usage_stats_hint": "The service sends the original project's author the board model, BIOS and CPU, temperatures, settings and errors. On by default, you can turn it off.",
     "updates": {
-      "check_button": "Check for updates",
+      "check_button": "Check now",
       "checking": "Checking…",
-      "new_available": "New version available: {{v}}",
-      "current": "Current: {{v}}",
-      "up_to_date": "You are on the latest version ({{v}}).",
-      "open_release": "Open release page"
+      "new_available": "Version {{v}} is available",
+      "up_to_date": "You have the latest version",
+      "open_release": "Open download page"
     },
-    "diagnostics": {
-      "open_logs": "Open log folder",
-      "copy_bundle": "Copy diagnostics",
-      "copied": "Copied · paste into your issue",
-      "copy_failed": "Could not copy to clipboard",
-      "verbose_hint": "Records debug-level traces. Helpful when filing an issue."
+    "support": {
+      "title": "For support",
+      "app": "App",
+      "service": "Service",
+      "board": "Board",
+      "copy": "Copy report",
+      "open_logs": "Log folder",
+      "copied": "Copied. Paste it into your message to the developer.",
+      "copy_failed": "Could not copy to the clipboard",
+      "verbose_hint": "Helps to find the cause of a problem. Turn it on, repeat the problem, then copy the report."
     },
     "about": {
       "tagline": "Open-source control center for Lecoo laptops.",
-      "license": "MIT",
-      "github": "View on GitHub"
+      "version": "Version {{v}}, MIT license.",
+      "github": "Project on GitHub"
     }
-  },
-  "connection": {
-    "disconnected": "Disconnected",
-    "connecting": "Connecting…",
-    "connected": "Connected",
-    "error": "Error",
-    "unsupported": "Unsupported board"
-  },
-  "theme": {
-    "label": "Theme",
-    "light": "Light",
-    "dark": "Dark",
-    "auto": "Auto"
-  },
-  "language": {
-    "label": "Language"
-  },
-  "common": {
-    "reading_state": "Reading current state…"
-  },
-  "tray": {
-    "open": "Open window",
-    "quit": "Quit"
   }
 }

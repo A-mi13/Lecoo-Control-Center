@@ -4,7 +4,7 @@
 <h1>Lecoo Control Center</h1>
 
 <p>
-A desktop control center for Lecoo / Emdoor laptops — live telemetry, EC fan modes, power profiles, battery limits, keyboard backlight and rear LED ring control, all driven by a Windows service that talks to the laptop's Embedded Controller.
+A desktop control center for Lecoo / Emdoor laptops — live telemetry, EC fan modes, power profiles, battery limits, keyboard backlight and LED ring control, all driven by a Windows service that talks to the laptop's Embedded Controller.
 </p>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -25,7 +25,7 @@ This fork adds and changes the following:
 
 - **Tauri 2 + React desktop GUI** — a full control surface for monitoring and configuration: live temperature/RPM tiles, a uPlot temperature chart with selectable time ranges, EC fan-mode switching (Auto / Full), power-profile and FlexiCharger limits, keyboard backlight with a live key preview, an LED-ring animation builder, Windows-style titlebar with live connection status, system tray with quick profile/fan submenus, autostart, light/dark/auto themes, and English/Russian/Chinese localisation. *(this is the main reason this fork exists.)*
 - **MSI installer that registers the daemon as a Windows Service** — one `LecooControlCenter_*.msi` installs the GUI, the daemon, and `inpoutx64.dll`, then registers `LecooControlDaemon` as a LocalSystem auto-start service. After install the GUI opens like any normal program — no UAC prompts, no manual `cargo run --release` from an Administrator shell.
-- **In-app diagnostics for bug reports** — Settings → Diagnostics → Copy diagnostics packages the GUI version, OS info, last daemon error, and a tail of the rotating log into a markdown block that can be pasted straight into a GitHub issue. Verbose logging can be toggled from the same screen.
+- **In-app diagnostics for bug reports** — Settings → For support → Copy report packages the GUI version, OS info, last daemon error, and a tail of the rotating log into a markdown block that can be pasted straight into a GitHub issue. A detailed log can be turned on from the same screen.
 - **Daemon improvements (this fork)** — resume-from-sleep state restore, a Windows 11 25H2 service-start fix (the boot-time race between the daemon service and the `inpoutx64` kernel driver is now ridden out with a retry loop, and the MSI configures the service to auto-restart on failure), and an EC I/O lock-contention guard. Server-side fan curve evaluation is intentionally **not** part of this fork — it belongs in the upstream daemon (see *Known limitations*). All progress is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 Everything else — EC HRAM probing, PWM control, FlexiCharger thresholds, LED ring animations, board profiles and capability discovery, the IPC protocol on the wire — comes straight from upstream. This fork currently tracks upstream **0.6.0**.
@@ -40,38 +40,40 @@ The GUI is in **beta**. The full feature set (shell, telemetry, dashboard, EC fa
 
 ## Screenshots
 
+Rendered with sample data.
+
 <table>
   <tr>
-    <td align="center"><img src="branding/screenshots/overview.png" alt="Overview dashboard" width="420"><br><sub>Overview · live telemetry</sub></td>
-    <td align="center"><img src="branding/screenshots/fans.png" alt="Fans page" width="420"><br><sub>Fans · Auto / Full mode</sub></td>
+    <td align="center"><img src="branding/screenshots/overview.png" alt="Overview dashboard" width="420"><br><sub>Overview</sub></td>
+    <td align="center"><img src="branding/screenshots/fans.png" alt="Fans page" width="420"><br><sub>Fans</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="branding/screenshots/power.png" alt="Power profiles" width="420"><br><sub>Power · profile + diagnostics</sub></td>
-    <td align="center"><img src="branding/screenshots/battery.png" alt="Battery limits" width="420"><br><sub>Battery · FlexiCharger</sub></td>
+    <td align="center"><img src="branding/screenshots/power.png" alt="Power profiles" width="420"><br><sub>Power</sub></td>
+    <td align="center"><img src="branding/screenshots/battery.png" alt="Battery limits" width="420"><br><sub>Battery</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="branding/screenshots/keyboard.png" alt="Keyboard backlight" width="420"><br><sub>Keyboard · backlight</sub></td>
-    <td align="center"><img src="branding/screenshots/led-ring.png" alt="LED Ring" width="420"><br><sub>LED Ring · animation builder</sub></td>
+    <td align="center"><img src="branding/screenshots/keyboard.png" alt="Keyboard backlight" width="420"><br><sub>Keyboard</sub></td>
+    <td align="center"><img src="branding/screenshots/led-ring.png" alt="LED Ring" width="420"><br><sub>LED ring</sub></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="branding/screenshots/settings.png" alt="Settings" width="640"><br><sub>Settings · themes, language, diagnostics</sub></td>
+    <td colspan="2" align="center"><img src="branding/screenshots/settings.png" alt="Settings" width="640"><br><sub>Settings</sub></td>
   </tr>
 </table>
 
 ## Features
 
-- ✨ **Live telemetry** — CPU and system temperatures, CPU and GPU fan RPM, refreshed every 3–10 s (your choice) over the daemon's IPC channel. Bounded history (up to 30 minutes) feeds a temperature chart with 30 s / 60 s / 5 m / 30 m range pills and four stat tiles with inline sparklines.
+- ✨ **Live sensors** — CPU and system temperatures and both fans, refreshed every 3–10 s (your choice), with the range since the app was started and a chart of temperature or fan speed over the last 1, 5 or 30 minutes.
 - 🌡️ **Fan modes** — Auto (the EC's built-in thermal table, respects the active power profile) and Full. **Boost** runs both fans flat out for 1 or 3 minutes and then returns to the selected mode; the timer lives in the daemon, so closing the app can't leave the fans running. Forced fans are handed back to the EC in standby, on shutdown and when the daemon stops. Manual speeds and curves are intentionally not exposed; see *Known limitations* below.
 - ⚡ **Power profiles** — one-click Silent / Default / Performance switching from the dashboard, the Power page, and the system tray, plus an optional automatic switch when the charger is plugged in or pulled out.
-- 🔋 **Battery limits (FlexiCharger)** — the charge presets the daemon reports for the detected board (on the N155A family: Full / High / Balanced / Maximum Lifespan / Desk Mode), each labelled by its real percentage range and a one-line rationale. Boards with a different charge backend get their own options instead of a hardcoded list.
-- 🩺 **Battery condition** — what the battery is doing right now, a charge bar with the limit marked on it, cycles, voltage, power and time left. Health and capacity are shown only where the controller really measures them (an N155A doesn't). A custom charge range sits next to the presets on boards that allow it.
+- 🔋 **Battery limits (FlexiCharger)** — the charge presets the daemon reports for the detected board, plus a custom range set on the battery bar or typed in. Boards with a different charge backend get their own options instead of a hardcoded list.
+- 🩺 **Battery condition** — what the battery is doing right now, a charge bar with the limit marked on it, cycles, voltage, power and time left. Health and capacity are shown only where the controller really measures them (an N155A doesn't).
 - 🧩 **Capability-aware controls** — the GUI asks the daemon what the board supports (`GetCapabilities`) and hides what it can't drive, so fan, power-profile, keyboard-backlight and LED-ring controls reflect the actual hardware rather than assuming a Lecoo Pro 14.
-- ⌨️ **Keyboard backlight** — Off / Low / Medium / High presets and a 0–255 custom slider. A 3-row mini-keyboard preview lights up in real time so you can see the level before committing.
-- 💡 **Rear LED ring** — Auto (let the EC drive it), Static (slider 0–255 with a glowing preview ring), or Animation: a full breathing-config builder with eleven named presets. The ring can also show its own effect while the laptop sleeps and flash when the CPU overheats.
-- 🎨 **Themes** — light, dark, and auto (follows `prefers-color-scheme`). Theme tokens live in CSS variables so the chart, sparklines, and LED ring all stay theme-consistent.
+- ⌨️ **Keyboard backlight** — Off / Low / Medium / High and fine tuning, with a drawing of the keyboard that lights up as you move the slider.
+- 💡 **LED ring around the power button** — Auto (let the EC drive it), Static (slider 0–255 with a glowing preview ring), or Animation: a full breathing-config builder with eleven named presets. The ring can also show its own effect while the laptop sleeps and flash when the CPU overheats.
+- 🎨 **Themes and accessibility** — light, dark or as in Windows, readable contrast in both, full keyboard control, screen reader labels and support for Windows contrast themes.
 - 🌍 **Internationalisation** — English, Русский, 中文 out of the box. Language and theme are picked from Settings and persisted.
 - 📌 **System tray** — live temperatures in the tooltip, quick Power-profile and Fan submenus, close-to-tray and start-minimized options.
-- 🔧 **In-app diagnostics** — log folder shortcut, one-button "Copy diagnostics" bundle, runtime verbose-logging toggle. See *Reporting bugs* below.
+- 🔧 **In-app diagnostics** — log folder shortcut, one-button report, detailed log on demand. See *Reporting bugs* below.
 
 For the lower-level CLI (`lecoo-ctrl ...`) commands — temperature reads, manual PWM, telemetry opt-out — see the [upstream README](https://github.com/LaVashikk/Lecoo-Control-Center). The CLI is preserved unchanged in this fork.
 
@@ -143,16 +145,16 @@ For day-to-day GUI development, `pnpm tauri dev` opens the window against `vite`
 
 ## Anonymous statistics
 
-The daemon comes from the original project and sends anonymous statistics to **its author**, not to this fork: board, vendor and product name, BIOS version, CPU, OS, supported features, applied settings, temperatures, fan speeds, battery level and daemon warnings or errors. It is on by default. Turn it off in **Settings → Daemon → Anonymous statistics**; the choice survives updates and a reset to defaults.
+The daemon comes from the original project and sends anonymous statistics to **its author**, not to this fork: board, vendor and product name, BIOS version, CPU, OS, supported features, applied settings, temperatures, fan speeds, battery level and daemon warnings or errors. It is on by default. Turn it off in **Settings → Privacy → Anonymous statistics**; the choice survives updates and a reset to defaults.
 
 ## Reporting bugs
 
 If something misbehaves, the easiest way to file a useful issue is from inside the GUI:
 
-1. Open **Settings → Diagnostics → Copy diagnostics**. This puts a markdown block on the clipboard with the GUI version, OS, last daemon error, and the tail of the current log.
+1. Open **Settings → For support → Copy report**. This puts a markdown block on the clipboard with the GUI version, OS, last daemon error, and the tail of the current log.
 2. Paste that into a new issue at <https://github.com/A-mi13/Lecoo-Control-Center/issues>.
 
-If the bug is subtle ("works most of the time"), toggle **Verbose logging** on, reproduce the problem, then Copy diagnostics again — the bundle will include `debug`-level traces. The "Open log folder" button next to it opens `%LOCALAPPDATA%\Lecoo Control Center\logs\`, where daily-rotated log files live.
+If the bug is subtle ("works most of the time"), turn **Detailed log** on, reproduce the problem, then copy the report again — the bundle will include `debug`-level traces. The "Log folder" button next to it opens `%LOCALAPPDATA%\Lecoo Control Center\logs\`, where daily-rotated log files live.
 
 Bugs that clearly come from the daemon / CLI / EC layer are also welcome upstream at <https://github.com/LaVashikk/Lecoo-Control-Center/issues> — they get more eyes there, and improvements made here are sent back upstream when they apply.
 

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
+import { Button } from '@/components/Button';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 
 export function DaemonOverlay() {
@@ -56,39 +57,34 @@ export function DaemonOverlay() {
     <div
       role="alertdialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
     >
-      <div className="max-w-md w-[90%] bg-bg-elev border border-border rounded-xl p-5 shadow-2xl">
+      <div className="max-w-md w-[90%] bg-card border border-line rounded-lg p-5 shadow-2xl">
         <div className="flex items-center gap-2 mb-2">
-          <span className="w-2 h-2 rounded-full bg-warn shadow-[0_0_8px_var(--color-warn)]" />
-          <h2 className="text-base font-semibold text-text-strong">{title}</h2>
+          <span className="w-2 h-2 rounded-full bg-warn" />
+          <h2 className="text-base font-semibold text-strong">{title}</h2>
         </div>
 
         <p className="text-sm text-text mb-3">{body}</p>
 
         {detail ? (
-          <pre className="text-[11px] font-mono bg-bg border border-border rounded p-2 mb-3 whitespace-pre-wrap break-all max-h-24 overflow-auto">
+          <pre className="text-xs font-mono bg-bg border border-line rounded p-2 mb-3 whitespace-pre-wrap break-all max-h-24 overflow-auto">
             {detail}
           </pre>
         ) : null}
 
         {/* The service is running fine on an unsupported board */}
         {isUnsupported ? null : (
-          <div className="text-[11px] font-mono text-mute space-y-1 mb-4">
+          <div className="text-xs text-mute space-y-1 mb-4">
             <Step label="1." command="sc query LecooControlDaemon" />
             <Step label="2." command="sc start LecooControlDaemon" />
           </div>
         )}
 
         <div className="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={retry}
-            disabled={busy}
-            className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wide rounded-md bg-accent text-white disabled:opacity-50"
-          >
+          <Button primary onClick={retry} disabled={busy}>
             {t('daemon_overlay.retry')}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -99,7 +95,7 @@ function Step({ label, command }: { label: string; command: string }) {
   return (
     <div className="flex items-baseline gap-2">
       <span>{label}</span>
-      <code className="text-text-strong">{command}</code>
+      <code className="font-mono text-strong">{command}</code>
     </div>
   );
 }

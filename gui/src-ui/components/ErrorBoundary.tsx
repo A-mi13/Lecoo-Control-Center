@@ -30,16 +30,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
     return (
       <div className="min-h-screen bg-bg text-text flex items-center justify-center p-6">
-        <div className="max-w-2xl w-full bg-bg-elev border border-border rounded-xl p-5">
+        <div className="max-w-2xl w-full bg-card border border-line rounded-lg p-5">
           <h2 className="text-base font-semibold text-warn mb-2">
             Something broke while rendering the GUI.
           </h2>
           <p className="text-sm text-text mb-3">
             Please paste this into a GitHub issue at{' '}
-            <code className="text-accent">github.com/A-mi13/Lecoo-Control-Center/issues</code>.
+            <code className="text-accent-text">github.com/A-mi13/Lecoo-Control-Center/issues</code>.
           </p>
 
-          <pre className="text-[11px] font-mono bg-bg border border-border rounded p-2 mb-3 whitespace-pre-wrap break-all max-h-64 overflow-auto">
+          <pre className="text-xs font-mono bg-bg border border-line rounded p-2 mb-3 whitespace-pre-wrap break-all max-h-64 overflow-auto">
             {this.state.error.name}: {this.state.error.message}
             {'\n\n'}
             {this.state.error.stack}
@@ -49,7 +49,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={this.reset}
-            className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wide rounded-md bg-accent text-white"
+            className="h-8 px-3 text-sm font-semibold rounded bg-accent text-on-accent"
           >
             Try again
           </button>

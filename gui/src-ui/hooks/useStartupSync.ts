@@ -7,6 +7,8 @@ import { useUpdatesStore } from '@/stores/updates';
 
 /** Lets the window and the daemon connection come up first. */
 const FIRST_UPDATE_CHECK_MS = 10_000;
+/** The longest period the chart offers. */
+const HISTORY_SECONDS = 30 * 60;
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 function push(command: string, args: Record<string, unknown>) {
@@ -26,7 +28,6 @@ function push(command: string, args: Record<string, unknown>) {
 export function useStartupSync() {
   const { t, i18n } = useTranslation();
   const pollIntervalSec = useSettingsStore((s) => s.pollIntervalSec);
-  const historyWindowMin = useSettingsStore((s) => s.historyWindowMin);
   const verboseLogging = useSettingsStore((s) => s.verboseLogging);
   const startMinimized = useSettingsStore((s) => s.startMinimized);
   const closeToTray = useSettingsStore((s) => s.closeToTray);
@@ -40,8 +41,8 @@ export function useStartupSync() {
   }, [pollIntervalSec]);
 
   useEffect(() => {
-    setMaxHistory(Math.ceil((historyWindowMin * 60) / pollIntervalSec));
-  }, [historyWindowMin, pollIntervalSec, setMaxHistory]);
+    setMaxHistory(Math.ceil(HISTORY_SECONDS / pollIntervalSec));
+  }, [pollIntervalSec, setMaxHistory]);
 
   useEffect(() => {
     push('set_log_level', { level: verboseLogging ? 'debug' : 'info' });
@@ -53,14 +54,16 @@ export function useStartupSync() {
 
   // The tray menu is native, it can't translate itself.
   useEffect(() => {
+    // Screen readers pick their voice by it
+    document.documentElement.lang = i18n.resolvedLanguage ?? 'en';
     push('set_tray_labels', {
       labels: {
         open: t('tray.open'),
         quit: t('tray.quit'),
-        profile: t('power.profile_label'),
-        silent: t('overview.profile.silent'),
-        default: t('overview.profile.default'),
-        performance: t('overview.profile.performance'),
+        profile: t('power.title'),
+        silent: t('power.profile.silent'),
+        default: t('power.profile.default'),
+        performance: t('power.profile.performance'),
         fans: t('fans.title'),
         fanAuto: t('fans.mode.auto'),
         fanFull: t('fans.mode.full'),

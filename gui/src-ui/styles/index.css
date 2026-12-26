@@ -1,31 +1,40 @@
 @import 'tailwindcss';
 
-/* Every --color-* here becomes a utility (bg-bg, text-mute, ...). The values
+/* Every --color-* here becomes a utility (bg-card, text-mute, ...). The values
    are the dark theme, [data-theme='light'] below overrides the same variables.
-   `static` keeps the ones that are only used from inline styles. */
+   `static` keeps the ones that are only read from scripts.
+
+   Text tokens hold 4.5:1 on every surface they are used on. `line` is for
+   decoration only: anything that marks a control uses `ctl`, which holds 3:1. */
 @theme static {
-  --font-sans: 'Inter', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', 'SF Mono', 'Consolas', monospace;
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --font-display:
+    'Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
 
-  --color-bg: #0d1117;
-  --color-bg-elev: #161b22;
-  --color-bg-sidebar: #010409;
-  --color-border: #21262d;
-  --color-text: #c9d1d9;
-  --color-text-strong: #f0f6fc;
-  --color-mute: #6e7681;
+  --color-side: #0b0f14;
+  --color-bg: #0f141a;
+  --color-card: #171d25;
+  --color-hover: #1f2731;
+  --color-sel: #1c3450;
+  --color-line: #2a333e;
+  --color-ctl: #7d8a9b;
+  --color-text: #d5dce4;
+  --color-strong: #f3f6fa;
+  --color-mute: #9aa5b3;
   --color-accent: #58a6ff;
-  --color-accent-bg: rgba(88, 166, 255, 0.12);
-  --color-ok: #56d364;
-  --color-warn: #f0883e;
-  --color-purple: #a371f7;
-}
+  --color-accent-hover: #79b8ff;
+  --color-accent-press: #4593ea;
+  --color-accent-text: #79b8ff;
+  --color-on-accent: #06182b;
+  --color-ok: #4cc46a;
+  --color-warn: #f0a04b;
+  --color-err: #ff7b72;
+  --color-violet: #c297ff;
 
-/* Tailwind 4 dropped the pointer cursor from buttons */
-@layer base {
-  button:not(:disabled) {
-    cursor: pointer;
-  }
+  /* The laptop itself, the same in both themes */
+  --color-chassis: #3a363d;
+  --color-key: #17181b;
+  --color-glow: #eaf2ff;
 }
 
 [data-theme='dark'] {
@@ -33,38 +42,75 @@
 }
 
 [data-theme='light'] {
-  --color-bg: #fafbfc;
-  --color-bg-elev: #ffffff;
-  --color-bg-sidebar: #f6f8fa;
-  --color-border: #d8dee4;
-  --color-text: #24292f;
-  --color-text-strong: #0d1117;
-  --color-mute: #6e7781;
+  --color-side: #f3f5f8;
+  --color-bg: #f8f9fb;
+  --color-card: #ffffff;
+  --color-hover: #eef1f5;
+  --color-sel: #dcebfc;
+  --color-line: #d8dee5;
+  --color-ctl: #77828f;
+  --color-text: #2b323b;
+  --color-strong: #0f141a;
+  --color-mute: #59636f;
   --color-accent: #0969da;
-  --color-accent-bg: rgba(9, 105, 218, 0.10);
-  --color-ok: #1a7f37;
-  --color-warn: #bf6500;
-  --color-purple: #8250df;
+  --color-accent-hover: #0757b5;
+  --color-accent-press: #064a9b;
+  --color-accent-text: #0757b5;
+  --color-on-accent: #ffffff;
+  --color-ok: #17722f;
+  --color-warn: #9a5200;
+  --color-err: #b81d27;
+  --color-violet: #7a48d6;
   color-scheme: light;
 }
 
-html,
-body {
-  background: var(--color-bg);
-  color: var(--color-text);
+@layer base {
+  html,
+  body {
+    background: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  body {
+    margin: 0;
+    font-size: 14px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-display);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ctl) transparent;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-strong);
+    outline-offset: 2px;
+  }
+
+  input[type='number']::-webkit-inner-spin-button {
+    display: none;
+  }
 }
 
-body {
-  margin: 0;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
+/* ---- slider ---- */
 
 .lc-slider {
-  -webkit-appearance: none;
   appearance: none;
   background: transparent;
-  height: 14px;
+  height: 32px;
+  min-width: 0;
 }
 
 .lc-slider::-webkit-slider-runnable-track {
@@ -72,27 +118,114 @@ body {
   border-radius: 9999px;
   background: linear-gradient(
     to right,
-    var(--color-accent) 0%,
     var(--color-accent) calc(var(--lc-slider-pct, 0) * 1%),
-    var(--color-border) calc(var(--lc-slider-pct, 0) * 1%),
-    var(--color-border) 100%
+    var(--color-ctl) calc(var(--lc-slider-pct, 0) * 1%)
   );
 }
 
 .lc-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
   border-radius: 50%;
-  background: var(--color-bg-elev);
-  border: 2px solid var(--color-accent);
-  box-shadow: 0 0 6px var(--color-accent);
-  cursor: pointer;
+  background: var(--color-accent);
+  border: 3px solid var(--color-card);
+  box-shadow: 0 0 0 1px var(--color-ctl);
 }
 
-.lc-slider:disabled::-webkit-slider-thumb {
-  cursor: not-allowed;
-  box-shadow: none;
+/* Two of these lie on top of each other over the battery bar, so only the
+   thumbs take the pointer. */
+.lc-range {
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.lc-range::-webkit-slider-runnable-track {
+  height: 100%;
+}
+
+.lc-range::-webkit-slider-thumb {
+  appearance: none;
+  pointer-events: auto;
+  cursor: ew-resize;
+  width: 16px;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--color-strong);
+  border: 3px solid var(--color-card);
+  box-shadow: 0 0 0 1px var(--color-ctl);
+}
+
+/* ---- motion ---- */
+
+@keyframes lc-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.lc-turn {
+  animation: lc-turn 1.2s cubic-bezier(0.2, 0, 0, 1) 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ---- Windows contrast themes: backgrounds are dropped, state has to survive ---- */
+
+@media (forced-colors: active) {
+  [aria-checked='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  [aria-checked='true'] * {
+    color: HighlightText;
+  }
+  [role='switch'] {
+    border-color: ButtonText;
+  }
+  [role='switch'] > span {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+  [role='switch'][aria-checked='true'] > span {
+    background: HighlightText;
+  }
+  .lc-fill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  a[aria-current='page'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .lc-dot {
+    forced-color-adjust: none;
+  }
+  .lc-slider {
+    forced-color-adjust: none;
+  }
+  .lc-slider::-webkit-slider-runnable-track {
+    background: linear-gradient(
+      to right,
+      Highlight calc(var(--lc-slider-pct, 0) * 1%),
+      ButtonText calc(var(--lc-slider-pct, 0) * 1%)
+    );
+  }
+  .lc-slider::-webkit-slider-thumb {
+    background: Highlight;
+    border-color: ButtonText;
+  }
+  .lc-range::-webkit-slider-runnable-track {
+    background: transparent;
+  }
 }

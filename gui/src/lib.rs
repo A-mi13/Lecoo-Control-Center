@@ -70,7 +70,7 @@ pub fn run() {
 
             // The poller reads the pause flag, so settle it before it starts.
             let start_mode = prefs.start_mode();
-            if start_mode == StartMode::Tray {
+            if start_mode != StartMode::Normal {
                 app_state.poll_paused.store(true, Ordering::Relaxed);
             }
             poller::start(app.handle().clone());
@@ -92,6 +92,7 @@ pub fn run() {
                 match start_mode {
                     StartMode::Tray if has_tray => {}
                     StartMode::Taskbar => {
+                        // Polling starts with the first look at the window
                         let _ = window.minimize();
                         let _ = window.show();
                     }
@@ -104,6 +105,14 @@ pub fn run() {
                 let w = window.clone();
                 let st = app_state.clone();
                 window.on_window_event(move |event| {
+                    // Minimizing has no event of its own, it comes as one of these.
+                    // The webview doesn't notice it either and would go on polling.
+                    if let tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) = event {
+                        let unseen = w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true);
+                        if st.poll_paused.swap(unseen, Ordering::Relaxed) && !unseen {
+                            st.reconnect_signal.notify_one();
+                        }
+                    }
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         if !has_tray || !st.shell_prefs.read().close_hides() {
                             return;

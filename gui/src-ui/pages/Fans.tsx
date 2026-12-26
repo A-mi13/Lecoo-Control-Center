@@ -2,33 +2,25 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
+import { FanIcon } from '@/components/icons';
+import { ErrorLine, Page } from '@/components/Page';
 import { Segment } from '@/components/Segment';
-import { useTelemetryStore } from '@/stores/telemetry';
-import { useCapabilitiesStore } from '@/stores/capabilities';
 import { useAdoptSettings, useDaemonSettings } from '@/hooks/useDaemonSettings';
 import { useTemperature } from '@/hooks/useTemperature';
 import { useBoostStore } from '@/stores/boost';
+import { useCapabilitiesStore } from '@/stores/capabilities';
+import { useTelemetryStore } from '@/stores/telemetry';
 import { BoostCard } from './fans/BoostCard';
 
 type FanArg = 'Cpu' | 'Gpu';
-type FanMode = 'Auto' | 'Full';
+/** Turbo and Custom can only be set outside this app, but have to be shown as what they are. */
+type DaemonFanMode = 'Auto' | 'Full' | 'Turbo' | 'Custom';
 
-/**
- * The daemon can report Turbo or Custom, which this page doesn't offer. Fold
- * them into the closest thing the segment can show rather than silently
- * claiming "Auto" — the fans are overridden either way.
- */
-function toPageMode(daemonMode: string | undefined): FanMode | null {
-  switch (daemonMode) {
-    case 'Auto':
-      return 'Auto';
-    case 'Full':
-    case 'Turbo':
-    case 'Custom':
-      return 'Full';
-    default:
-      return null;
-  }
+/** Reached on boost by an N155A. Other boards haven't been measured, they get no bar. */
+const MAX_RPM: Record<string, number> = { N155A: 6600 };
+
+function isMode(v: string): v is DaemonFanMode {
+  return v === 'Auto' || v === 'Full' || v === 'Turbo' || v === 'Custom';
 }
 
 export default function Fans() {
@@ -37,43 +29,38 @@ export default function Fans() {
   const caps = useCapabilitiesStore((s) => s.caps);
   const { settings, refresh } = useDaemonSettings();
 
-  // Which fans this board actually exposes. Until capabilities arrive we
-  // assume both, matching how the fork behaved before discovery existed.
-  const hasCpuFan = caps ? caps.fans.some((f) => f.index === 'cpu') : true;
-  const hasGpuFan = caps ? caps.fans.some((f) => f.index === 'gpu') : true;
+  // Until capabilities arrive we assume both fans.
+  const has = (index: string) => (caps ? caps.fans.some((f) => f.index === index) : true);
   const noFans = caps != null && caps.fans.length === 0;
+  const maxRpm = caps ? MAX_RPM[caps.board] : undefined;
 
-  const [cpuMode, setCpuMode] = useState<FanMode | null>(null);
-  const [gpuMode, setGpuMode] = useState<FanMode | null>(null);
+  const [modes, setModes] = useState<Record<FanArg, DaemonFanMode | null>>({
+    Cpu: null,
+    Gpu: null,
+  });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<{ fan: FanArg; msg: string } | null>(null);
 
-  // Seed from the daemon so switching tabs doesn't reset the display to Auto.
-  useAdoptSettings(settings, busy, (s) => {
-    const cpu = toPageMode(s.fanModeCpu);
-    const gpu = toPageMode(s.fanModeGpu);
-    if (cpu) setCpuMode(cpu);
-    if (gpu) setGpuMode(gpu);
-  });
+  useAdoptSettings(settings, busy, (s) =>
+    setModes({
+      Cpu: isMode(s.fanModeCpu) ? s.fanModeCpu : null,
+      Gpu: isMode(s.fanModeGpu) ? s.fanModeGpu : null,
+    }),
+  );
 
-  async function applyMode(fan: FanArg, m: FanMode) {
+  async function applyMode(fan: FanArg, mode: 'Auto' | 'Full') {
     setBusy(true);
     setErr(null);
     // Optimistic, but reverted below if the daemon rejects it.
-    const prev = fan === 'Cpu' ? cpuMode : gpuMode;
-    if (fan === 'Cpu') setCpuMode(m);
-    else setGpuMode(m);
+    const prev = modes;
+    setModes({ ...modes, [fan]: mode });
     try {
-      await invoke('set_fan_mode', {
-        fan,
-        mode: m === 'Full' ? { kind: 'full' } : { kind: 'auto' },
-      });
+      await invoke('set_fan_mode', { fan, mode: { kind: mode.toLowerCase() } });
       // The daemon ends a running boost when a mode is picked
       useBoostStore.getState().set(null);
     } catch (e) {
       setErr({ fan, msg: String(e) });
-      if (fan === 'Cpu') setCpuMode(prev);
-      else setGpuMode(prev);
+      setModes(prev);
     } finally {
       setBusy(false);
       // Re-read the authoritative state either way.
@@ -81,107 +68,102 @@ export default function Fans() {
     }
   }
 
-  return (
-    <div className="flex flex-col gap-5">
-      <header>
-        <h1 className="text-2xl font-semibold text-text-strong tracking-tight">
-          {t('fans.title')}
-        </h1>
-        <p className="text-xs text-mute font-mono mt-0.5">{t('fans.subtitle')}</p>
-      </header>
-
-      {noFans ? (
-        <Card title={t('fans.mode_title')}>
-          <p className="text-xs text-mute font-mono">
-            {t('fans.unsupported', { board: caps?.board ?? '' })}
-          </p>
+  if (noFans) {
+    return (
+      <Page title={t('fans.title')}>
+        <Card>
+          <p className="text-mute">{t('fans.unsupported', { board: caps?.board ?? '' })}</p>
         </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {hasCpuFan ? (
-            <FanColumn
-              name="CPU"
-              temp={latest?.cpuTempC ?? null}
-              rpm={latest?.cpuFanRpm ?? null}
-              tempLabel={t('fans.cpu_temp')}
-              mode={cpuMode}
-              onMode={(m) => applyMode('Cpu', m)}
-              err={err?.fan === 'Cpu' ? err.msg : null}
-              t={t}
-            />
-          ) : null}
-          {hasGpuFan ? (
-            <FanColumn
-              name="GPU"
-              temp={latest?.sysTempC ?? null}
-              rpm={latest?.gpuFanRpm ?? null}
-              tempLabel={t('fans.sys_temp')}
-              mode={gpuMode}
-              onMode={(m) => applyMode('Gpu', m)}
-              err={err?.fan === 'Gpu' ? err.msg : null}
-              t={t}
-            />
-          ) : null}
-        </div>
-      )}
+      </Page>
+    );
+  }
 
-      {noFans ? null : <BoostCard />}
-    </div>
+  const column = (fan: FanArg, temp: number | null, rpm: number | null) => (
+    <FanColumn
+      key={fan}
+      title={t(fan === 'Cpu' ? 'overview.cpu_fan' : 'overview.gpu_fan')}
+      temp={temp}
+      rpm={rpm}
+      maxRpm={maxRpm}
+      mode={modes[fan]}
+      busy={busy}
+      onMode={(m) => applyMode(fan, m)}
+      err={err?.fan === fan ? err.msg : null}
+    />
+  );
+
+  return (
+    <Page title={t('fans.title')}>
+      <div className="grid grid-cols-2 gap-4">
+        {has('cpu') ? column('Cpu', latest?.cpuTempC ?? null, latest?.cpuFanRpm ?? null) : null}
+        {has('gpu') ? column('Gpu', latest?.sysTempC ?? null, latest?.gpuFanRpm ?? null) : null}
+      </div>
+      <BoostCard />
+    </Page>
   );
 }
 
 interface ColumnProps {
-  name: string;
+  title: string;
   temp: number | null;
   rpm: number | null;
-  tempLabel: string;
+  maxRpm: number | undefined;
   /** null until the daemon's current mode has been read. */
-  mode: FanMode | null;
-  onMode: (m: FanMode) => void;
+  mode: DaemonFanMode | null;
+  busy: boolean;
+  onMode: (m: 'Auto' | 'Full') => void;
   err: string | null;
-  t: (key: string) => string;
 }
 
-function FanColumn({ name, temp, rpm, tempLabel, mode, onMode, err, t }: ColumnProps) {
+function FanColumn({ title, temp, rpm, maxRpm, mode, busy, onMode, err }: ColumnProps) {
+  const { t } = useTranslation();
   const { convert, label } = useTemperature();
+  const boosting = useBoostStore((s) => s.until != null);
+  const load = rpm != null && maxRpm ? Math.min(100, Math.round((rpm / maxRpm) * 100)) : null;
+
   return (
-    <Card title={`${name} · ${t('fans.mode_title')}`}>
-      <div className="grid grid-cols-2 gap-3 mb-4">
-        <div>
-          <div className="text-[10px] uppercase tracking-widest font-mono text-mute">
-            {tempLabel}
-          </div>
-          <div className="text-2xl font-mono tabular-nums text-text-strong mt-1">
-            {temp != null ? convert(temp) : '—'}
-            <span className="text-sm text-mute ml-1">{label}</span>
-          </div>
+    <Card title={title}>
+      <div className="flex items-center gap-4">
+        {/* One turn when something changes. Spinning for real would be 40 turns
+            a second, a blur on any screen, and it would never let the GPU rest. */}
+        <FanIcon
+          key={`${mode}-${boosting}`}
+          className={'w-10 h-10 shrink-0 text-accent ' + (mode ? 'lc-turn' : '')}
+        />
+        <div className="font-display text-[28px] leading-9 font-semibold text-strong">
+          {rpm ?? '—'}
+          <span className="text-sm text-mute font-normal ml-1.5">{t('common.rpm')}</span>
         </div>
-        <div>
-          <div className="text-[10px] uppercase tracking-widest font-mono text-mute">
-            {t('fans.live_rpm')}
-          </div>
-          <div className="text-2xl font-mono tabular-nums text-text-strong mt-1">
-            {rpm != null ? rpm : '—'}
-            <span className="text-sm text-mute ml-1">rpm</span>
-          </div>
+        <div className="ml-auto text-sm font-semibold text-strong">
+          {temp != null ? `${convert(temp)} ${label}` : '—'}
         </div>
       </div>
 
-      <Segment
-        options={[
-          { label: t('fans.mode.auto'), value: 'Auto' },
-          { label: t('fans.mode.full'), value: 'Full' },
-        ]}
-        value={mode}
-        onChange={onMode}
-        size="sm"
-      />
-      <p className="text-xs text-text mt-3">
-        {mode
-          ? t(`fans.description.${mode.toLowerCase()}`)
-          : t('common.reading_state')}
-      </p>
-      {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
+      {load != null ? (
+        <div className="flex items-center gap-3 mt-3">
+          <div className="flex-1 h-1.5 rounded-full bg-line overflow-hidden">
+            <div className="lc-fill h-full rounded-full bg-accent" style={{ width: `${load}%` }} />
+          </div>
+          <span className="text-xs text-mute w-9 text-right">{load}%</span>
+        </div>
+      ) : null}
+
+      <div className="mt-4">
+        <Segment
+          label={title}
+          options={[
+            { label: t('fans.mode.auto'), value: 'Auto' },
+            { label: t('fans.mode.full'), value: 'Full' },
+          ]}
+          value={mode}
+          onChange={(m) => onMode(m === 'Full' ? 'Full' : 'Auto')}
+          busy={busy}
+        />
+        <p className="text-sm text-mute mt-2">
+          {mode ? t(`fans.description.${mode.toLowerCase()}`) : t('common.reading_state')}
+        </p>
+      </div>
+      <ErrorLine>{err}</ErrorLine>
     </Card>
   );
 }

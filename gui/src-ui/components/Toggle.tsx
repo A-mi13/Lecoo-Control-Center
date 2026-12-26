@@ -2,7 +2,7 @@ interface Props {
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
-  label?: string;
+  label: string;
 }
 
 export function Toggle({ checked, onChange, disabled, label }: Props) {
@@ -15,17 +15,17 @@ export function Toggle({ checked, onChange, disabled, label }: Props) {
       onClick={() => onChange(!checked)}
       disabled={disabled}
       className={
-        'relative h-[22px] w-[38px] rounded-full border transition-colors ' +
-        (checked
-          ? 'bg-accent border-accent shadow-[0_0_8px_var(--color-accent)]'
-          : 'bg-bg border-border') +
-        ' disabled:opacity-50'
+        // The padding of ::before brings the target up to 40x32
+        'relative shrink-0 h-5 w-10 rounded-full border transition-colors duration-150 disabled:opacity-50 ' +
+        'before:absolute before:-inset-x-px before:-inset-y-[7px] ' +
+        (checked ? 'bg-accent border-accent' : 'bg-card border-ctl enabled:hover:bg-hover')
       }
     >
       <span
+        aria-hidden
         className={
-          'absolute top-[2px] h-[16px] w-[16px] rounded-full bg-white shadow-sm transition-all ' +
-          (checked ? 'left-[18px]' : 'left-[2px]')
+          'absolute top-1/2 -translate-y-1/2 rounded-full transition-[left] duration-150 ' +
+          (checked ? 'h-3.5 w-3.5 left-[21px] bg-on-accent' : 'h-3 w-3 left-[3px] bg-ctl')
         }
       />
     </button>

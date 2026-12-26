@@ -2,201 +2,130 @@
   "app": {
     "name": "Lecoo 控制中心"
   },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化或还原",
+    "close": "关闭"
+  },
+  "tray": {
+    "open": "打开窗口",
+    "quit": "退出"
+  },
   "nav": {
-    "hardware": "硬件",
+    "hardware": "控制",
     "lighting": "灯光",
     "overview": "概览",
     "fans": "风扇",
     "power": "电源",
     "battery": "电池",
     "keyboard": "键盘",
-    "led": "LED 环",
+    "led": "LED 灯环",
     "settings": "设置"
+  },
+  "common": {
+    "rpm": "转/分",
+    "minutes": "{{m}} 分钟",
+    "apply": "应用",
+    "cancel": "取消",
+    "reading_state": "正在读取当前设置…"
   },
   "overview": {
     "title": "概览",
-    "subtitle": "实时遥测",
-    "updated": "{{secs}} 秒前更新",
-    "no_data": "暂无数据 — 等待守护进程",
-    "profile": {
-      "silent": "静音",
-      "default": "默认",
-      "performance": "性能"
-    },
-    "stat": {
-      "cpu": "CPU 温度",
-      "system": "系统温度",
-      "cpu_fan": "CPU 风扇",
-      "gpu_fan": "GPU 风扇",
-      "range": "最低 {{min}} · 最高 {{max}}"
-    },
+    "no_data": "正在等待服务数据…",
+    "stale": "长时间没有新数据",
+    "cpu": "处理器",
+    "system": "系统",
+    "cpu_fan": "CPU 风扇",
+    "gpu_fan": "GPU 风扇",
+    "range_note": "启动以来 {{min}}–{{max}}",
     "chart": {
-      "title": "温度",
-      "range": {
-        "30s": "30秒",
-        "60s": "60秒",
-        "5m": "5分",
-        "30m": "30分"
-      }
+      "show": "图表内容",
+      "temp": "温度",
+      "fans": "转速",
+      "period": "时间范围"
     },
-    "fans": {
-      "title": "风扇"
-    },
-    "battery": {
-      "title": "电池",
-      "charging": "充电中",
-      "at_limit": "已达充电限制",
-      "plugged": "已接电源",
-      "on_battery": "电池供电",
-      "unknown": "电源状态未知",
-      "limit_mark": "限制"
-    }
-  },
-  "led": {
-    "title": "LED 环",
-    "subtitle": "电源按键周围的灯环",
-    "auto": {
-      "title": "自动",
-      "body": "EC 根据系统状态(电源、充电、睡眠)控制 LED。选择“静态”或“动画”以覆盖。"
-    },
-    "static": {
-      "title": "静态亮度"
-    },
-    "animation": {
-      "preview": "预览",
-      "builder": "自定义呼吸",
-      "presets": "预设"
-    },
-    "field": {
-      "max_brightness": "最大亮度",
-      "step_up": "上升速度",
-      "step_down": "下降速度",
-      "delay_at_max": "最大值停留",
-      "delay_at_min": "最小值停留"
-    },
-    "preset": {
-      "smooth": "平滑",
-      "sleep": "睡眠",
-      "alert": "警报",
-      "zen": "禅意",
-      "ping": "Ping",
-      "energetic": "活力",
-      "warning": "警告",
-      "vacuum": "真空",
-      "panic": "恐慌",
-      "sonar": "声呐",
-      "toxic": "毒性"
-    },
-    "unsupported": "此主板({{board}})不支持 LED 环。",
-    "mode": {
-      "auto": "自动",
-      "static": "静态",
-      "animation": "动画"
-    },
-    "sleep": {
-      "title": "睡眠时",
-      "body": "笔记本睡眠时灯环的显示效果。关机和休眠时灯环始终熄灭。",
-      "off": "关闭"
-    },
-    "overheat": {
-      "title": "过热警报",
-      "body": "CPU 达到 {{temp}} 时灯环闪烁。仅作提醒,散热仍由控制器管理。至少每分钟检查一次。",
-      "test": "测试"
-    }
+    "held": "保持在 {{max}}%"
   },
   "fans": {
     "title": "风扇",
-    "subtitle": "由 EC 管理的散热",
-    "live_temp": "实时温度",
-    "live_rpm": "实时转速",
-    "cpu_temp": "CPU 温度",
-    "sys_temp": "系统温度",
-    "mode_title": "风扇模式",
+    "unsupported": "此主板({{board}})不支持风扇控制。",
     "mode": {
       "auto": "自动",
       "full": "全速"
     },
     "description": {
-      "auto": "EC 根据激活的电源配置,按内置温控表自动设定风扇转速。",
-      "full": "强制风扇全速运转。睡眠或关机时控制权会交还给控制器。"
+      "auto": "笔记本根据温度自动调节转速。",
+      "full": "始终全速运转,噪音较大。",
+      "turbo": "高于常规最大值,由其他程序设置。",
+      "custom": "固定转速,由其他程序设置。"
     },
-    "unsupported": "此主板({{board}})不支持风扇控制。",
     "boost": {
-      "title": "强力散热",
-      "body": "两个风扇短时间以最高转速运行,例如在游戏后降温。之后会自动恢复到所选模式。",
-      "minutes": "{{m}} 分钟",
+      "title": "立即降温",
+      "body": "两个风扇短时间以最高转速运行,例如在游戏之后。之后会自动恢复所选模式。",
       "stop": "停止"
     }
   },
   "power": {
     "title": "电源",
-    "subtitle": "EC 电源配置",
-    "profile_label": "配置",
-    "diagnostics": "诊断",
-    "applied_at": "应用时间",
-    "board": "主板",
     "unsupported": "此主板({{board}})不支持电源配置。",
+    "profile": {
+      "silent": "静音",
+      "default": "均衡",
+      "performance": "性能"
+    },
     "description": {
-      "silent": "最低风扇转速,较低 TDP — 安静办公。",
-      "default": "性能与静音的平衡。",
-      "performance": "解锁 TDP,风扇全速 — 游戏、编译、渲染。"
+      "silent": "噪音更低,功率更低",
+      "default": "适合日常使用",
+      "performance": "全功率,噪音更大"
     },
     "source": {
-      "title": "随电源切换",
-      "body": "在接通或断开充电器时应用。手动选择的配置会保持到下次切换。",
-      "ac": "接通电源",
-      "battery": "使用电池",
-      "keep": "不切换"
+      "title": "自动切换",
+      "ac": "接通电源时",
+      "battery": "使用电池时",
+      "keep": "不切换",
+      "body": "手动选择会保持到下次电源切换。"
     }
   },
   "battery": {
     "title": "电池",
-    "subtitle": "FlexiCharger 充电限制",
-    "limit_label": "充电限制",
+    "level": "电量",
+    "limit_label": "充电上限",
     "unsupported": "此主板({{board}})不支持充电限制。",
-    "waiting": "正在等待守护进程返回支持的预设…",
+    "waiting": "正在等待服务…",
     "preset": {
-      "full": "满容量",
-      "high": "高容量",
-      "balanced": "均衡",
-      "lifespan": "最长寿命",
-      "desk": "桌面模式",
-      "hold": "保持电量"
+      "full": "充满",
+      "high": "较高",
+      "balanced": "日常",
+      "lifespan": "养护",
+      "desk": "常接电源",
+      "hold": "保持"
     },
     "preset_desc": {
-      "full": "充至 100%。续航最大,损耗最快。",
-      "high": "充至 90–95%。轻度保护。",
-      "balanced": "充至 70–80%。日常默认。",
-      "lifespan": "限制充电以延长电池寿命。",
-      "desk": "充至 40–50%。常接电源。",
-      "hold": "暂停充电并保持当前电量。"
+      "full": "续航最长,但电池损耗更快。",
+      "high": "接近充满,对电池稍好。",
+      "balanced": "续航与损耗的良好平衡。",
+      "lifespan": "保持较低电量,减缓电池老化。",
+      "desk": "适合几乎不拔电源的笔记本。",
+      "hold": "停止充电并保持当前电量。"
     },
     "custom": {
-      "title": "自定义范围",
+      "title": "自定义",
+      "note": "设置范围",
       "hint": "低于下限时开始充电,达到上限时停止。",
       "from": "从",
-      "to": "至",
-      "apply": "应用"
+      "to": "至"
     },
-    "gauge": {
-      "title": "电池状况",
-      "level": "电量",
+    "watts": "{{v}} W",
+    "duration": "{{h}} 小时 {{m}} 分",
+    "duration_min": "{{m}} 分钟",
+    "fact": {
       "health": "健康度",
-      "capacity_of": "{{full}} / {{design}} mAh",
+      "health_value": "{{pct}}%,{{full}} / {{design}} mAh",
       "cycles": "充电循环",
-      "cycles_note": "累计完整充电次数",
-      "energy": "剩余电能",
-      "watt_hours": "{{v}} Wh",
-      "energy_of": "共 {{v}} Wh",
       "voltage": "电压",
       "volts": "{{v}} V",
-      "per_cell": "每单体 {{v}} V",
-      "watts": "{{v}} W",
-      "duration": "{{h}} 小时 {{m}} 分",
-      "duration_min": "{{m}} 分钟",
-      "power_in": "充电功率",
-      "power_out": "功耗",
-      "amps": "{{v}} A"
+      "energy": "剩余电能",
+      "watt_hours": "{{v}} / {{full}} Wh"
     },
     "status": {
       "charging": "充电中",
@@ -212,10 +141,9 @@
   },
   "keyboard": {
     "title": "键盘",
-    "subtitle": "背光亮度",
-    "preset_label": "预设",
-    "custom_label": "自定义",
-    "preview_label": "预览",
+    "brightness": "背光亮度",
+    "fine": "微调",
+    "preview": "键盘背光 {{percent}}",
     "presets": {
       "off": "关闭",
       "low": "低",
@@ -224,103 +152,130 @@
     },
     "unsupported": "此主板({{board}})不支持键盘背光。"
   },
-  "daemon_overlay": {
-    "disconnected_title": "无法连接守护进程",
-    "connecting_title": "正在连接守护进程…",
-    "error_title": "守护进程错误",
-    "mismatch_title": "守护进程版本不匹配",
-    "body": "Lecoo 控制中心通过需要管理员权限的 Windows 服务与 EC 通信。如果服务未安装或已停止,GUI 仅可读。",
-    "mismatch_body": "已安装的守护进程使用的 IPC 协议版本与本 GUI 不同。请使用同一个 MSI 重新安装,以保持版本一致。",
-    "retry": "立即重试",
-    "unsupported_title": "暂不支持此笔记本",
-    "unsupported_body": "守护进程不了解此主板的寄存器,因此不会写入其控制器。请将以下信息反馈给上游项目,以帮助添加支持。"
-  },
-  "settings": {
-    "appearance": "外观",
-    "behavior": "行为",
-    "telemetry_group": "遥测",
-    "updates_group": "更新",
-    "daemon_group": "守护进程",
-    "diagnostics_group": "诊断",
-    "about_group": "关于",
+  "led": {
+    "title": "LED 灯环",
+    "subtitle": "位于电源键周围",
+    "unsupported": "此主板({{board}})不支持 LED 灯环。",
+    "mode": {
+      "auto": "自动",
+      "static": "常亮",
+      "animation": "效果"
+    },
+    "auto_body": "灯环按厂商设定显示电源、充电和睡眠状态。",
+    "no_charge": "此模式下灯环不显示充电状态。",
+    "preview": "电源键灯环预览",
+    "replay": "重播",
+    "brightness": "亮度",
+    "tune": "调整效果",
     "field": {
-      "language": "语言",
-      "theme": "主题",
-      "temp_unit": "温度",
-      "launch_at_startup": "开机启动",
-      "start_minimized": "最小化启动",
-      "close_to_tray": "关闭至托盘",
-      "show_tray_icon": "显示托盘图标",
-      "poll_interval": "轮询间隔",
-      "history_window": "历史窗口",
-      "auto_check_updates": "自动检查更新",
-      "verbose_logging": "详细日志",
-      "usage_stats": "匿名统计"
+      "max_brightness": "亮度",
+      "step_up": "渐亮",
+      "step_down": "渐暗",
+      "delay_at_max": "保持点亮",
+      "delay_at_min": "保持熄灭"
     },
-    "temp": {
-      "celsius": "°C",
-      "fahrenheit": "°F"
+    "step": {
+      "slow": "慢",
+      "medium": "中",
+      "fast": "快",
+      "instant": "瞬间"
     },
-    "poll": {
-      "3": "3秒",
-      "5": "5秒",
-      "10": "10秒"
+    "ms": "{{v}} 毫秒",
+    "sec": "{{v}} 秒",
+    "preset": {
+      "smooth": "平滑",
+      "sleep": "睡眠",
+      "alert": "警报",
+      "zen": "禅意",
+      "ping": "Ping",
+      "energetic": "活力",
+      "warning": "警告",
+      "vacuum": "真空",
+      "panic": "恐慌",
+      "sonar": "声呐",
+      "toxic": "毒性"
     },
-    "history": {
-      "5": "5分",
-      "30": "30分",
-      "120": "2小时"
+    "sleep": {
+      "title": "睡眠时",
+      "body": "仅在睡眠模式下生效。关机和休眠时灯环熄灭。",
+      "off": "关闭",
+      "other": "由其他程序设置"
     },
-    "daemon": {
-      "status": "状态",
-      "version": "版本",
-      "gui_version": "GUI 版本",
-      "pipe": "IPC 端点",
-      "endpoint_value": "lecoo_ctl_daemon",
-      "usage_stats_hint": "守护进程会向原项目作者发送主板型号、BIOS、CPU、温度、已应用的设置和错误信息。默认开启。"
-    },
-    "updates": {
-      "check_button": "检查更新",
-      "checking": "检查中…",
-      "new_available": "有新版本:{{v}}",
-      "current": "当前版本:{{v}}",
-      "up_to_date": "已是最新版本({{v}})。",
-      "open_release": "打开发布页"
-    },
-    "diagnostics": {
-      "open_logs": "打开日志文件夹",
-      "copy_bundle": "复制诊断信息",
-      "copied": "已复制 — 粘贴到 issue",
-      "copy_failed": "无法复制到剪贴板",
-      "verbose_hint": "记录 debug 级别的日志。提交 issue 时建议开启。"
-    },
-    "about": {
-      "tagline": "Lecoo 笔记本开源控制中心。",
-      "license": "MIT",
-      "github": "在 GitHub 上查看"
+    "overheat": {
+      "title": "过热提示",
+      "threshold": "触发提示的处理器温度",
+      "body": "处理器达到该温度时灯环闪烁。散热仍由笔记本自行控制。",
+      "test": "测试"
     }
+  },
+  "daemon_overlay": {
+    "disconnected_title": "服务无响应",
+    "connecting_title": "正在连接服务…",
+    "error_title": "服务无响应",
+    "mismatch_title": "应用与服务版本不匹配",
+    "body": "笔记本由 Windows 服务控制,本应用仅与其通信。更新后服务最多需要一分钟启动。如未启动,请以管理员身份运行:",
+    "mismatch_body": "请重新安装应用:程序和服务会一起更新。",
+    "unsupported_title": "暂不支持此笔记本",
+    "unsupported_body": "服务不了解此主板,因此不会写入其控制器。请将以下信息发送给项目作者,以帮助添加支持。",
+    "retry": "重试"
   },
   "connection": {
     "disconnected": "未连接",
     "connecting": "连接中…",
     "connected": "已连接",
-    "error": "错误",
+    "error": "无连接",
     "unsupported": "主板不受支持"
   },
   "theme": {
-    "label": "主题",
     "light": "浅色",
     "dark": "深色",
-    "auto": "自动"
+    "auto": "跟随系统"
   },
-  "language": {
-    "label": "语言"
-  },
-  "common": {
-    "reading_state": "正在读取当前状态…"
-  },
-  "tray": {
-    "open": "打开窗口",
-    "quit": "退出"
+  "settings": {
+    "appearance": "外观",
+    "behavior": "启动与窗口",
+    "sensors": "传感器",
+    "updates_group": "更新",
+    "privacy": "隐私",
+    "about_group": "关于",
+    "seconds": "{{s}} 秒",
+    "close_needs_tray": "需要托盘图标,否则关闭窗口将退出应用。",
+    "field": {
+      "language": "语言",
+      "theme": "主题",
+      "temp_unit": "温度",
+      "launch_at_startup": "随 Windows 启动",
+      "start_minimized": "启动时最小化",
+      "close_to_tray": "关闭时保留在托盘",
+      "show_tray_icon": "托盘图标",
+      "poll_interval": "更新间隔",
+      "auto_check_updates": "自动检查",
+      "verbose_logging": "详细日志",
+      "usage_stats": "匿名统计"
+    },
+    "usage_stats_hint": "服务会向原项目作者发送主板型号、BIOS、CPU、温度、设置和错误信息。默认开启,可以关闭。",
+    "updates": {
+      "check_button": "立即检查",
+      "checking": "检查中…",
+      "new_available": "有新版本 {{v}}",
+      "up_to_date": "已是最新版本",
+      "open_release": "打开下载页面"
+    },
+    "support": {
+      "title": "技术支持",
+      "app": "应用",
+      "service": "服务",
+      "board": "主板",
+      "copy": "复制报告",
+      "open_logs": "日志文件夹",
+      "copied": "已复制。请粘贴到给开发者的消息中。",
+      "copy_failed": "无法复制到剪贴板",
+      "verbose_hint": "有助于查找问题原因。开启后重现问题,然后复制报告。"
+    },
+    "about": {
+      "tagline": "Lecoo 笔记本开源控制中心。",
+      "version": "版本 {{v}},MIT 许可证。",
+      "github": "GitHub 项目"
+    }
   }
 }

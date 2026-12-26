@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
+import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
+import { ErrorLine } from '@/components/Page';
 import { Slider } from '@/components/Slider';
 import { Toggle } from '@/components/Toggle';
 import { useAdoptSettings, type DaemonSettings } from '@/hooks/useDaemonSettings';
@@ -45,29 +47,25 @@ export function OverheatCard({ settings, refresh }: Props) {
     }
   }
 
-  function toggle(on: boolean) {
-    setEnabled(on);
-    void run('set_overheat_alert', { threshold: on ? threshold : null });
-  }
-
   return (
     <Card
       title={t('led.overheat.title')}
       action={
         <Toggle
           checked={enabled}
-          onChange={toggle}
-          disabled={!settings || busy}
+          onChange={(on) => {
+            setEnabled(on);
+            void run('set_overheat_alert', { threshold: on ? threshold : null });
+          }}
+          disabled={!settings}
           label={t('led.overheat.title')}
         />
       }
     >
-      <p className="text-sm text-text">
-        {t('led.overheat.body', { temp: `${temp.convert(threshold)}${temp.label}` })}
-      </p>
-      <div className="mt-3 flex items-center gap-4">
+      <div className="flex items-center gap-4">
         <div className="flex-1">
           <Slider
+            label={t('led.overheat.threshold')}
             min={MIN_C}
             max={MAX_C}
             value={threshold}
@@ -75,20 +73,19 @@ export function OverheatCard({ settings, refresh }: Props) {
             onCommit={(v) => {
               if (enabled) void run('set_overheat_alert', { threshold: v });
             }}
-            unit="°C"
-            disabled={!enabled || busy}
+            text={`${temp.convert(threshold)} ${temp.label}`}
+            disabled={!enabled}
           />
         </div>
-        <button
-          type="button"
+        <Button
           onClick={() => run('flash_led', { config: PRESETS.panic, durationMs: TEST_FLASH_MS })}
           disabled={busy}
-          className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wide rounded-md border border-border text-text hover:border-accent hover:text-accent transition disabled:opacity-50"
         >
           {t('led.overheat.test')}
-        </button>
+        </Button>
       </div>
-      {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
+      <p className="text-sm text-mute mt-2">{t('led.overheat.body')}</p>
+      <ErrorLine>{err}</ErrorLine>
     </Card>
   );
 }

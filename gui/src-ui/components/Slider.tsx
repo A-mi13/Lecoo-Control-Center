@@ -1,12 +1,17 @@
+import type { CSSProperties } from 'react';
+
 interface Props {
-  label?: string;
+  /** Names the slider for screen readers. */
+  label: string;
   min: number;
   max: number;
   step?: number;
   value: number;
   onChange: (v: number) => void;
+  /** Called when the thumb is let go: only then is anything sent to the hardware. */
   onCommit?: (v: number) => void;
-  unit?: string;
+  /** What to show next to the slider, the raw value otherwise. */
+  text?: string;
   disabled?: boolean;
 }
 
@@ -29,17 +34,13 @@ export function Slider({
   value,
   onChange,
   onCommit,
-  unit,
+  text,
   disabled,
 }: Props) {
   const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+  const shown = text ?? String(value);
   return (
-    <div className="flex items-center gap-3">
-      {label ? (
-        <span className="text-[11px] font-mono uppercase tracking-widest text-mute w-16 shrink-0">
-          {label}
-        </span>
-      ) : null}
+    <div className={'flex items-center gap-3 ' + (disabled ? 'opacity-50' : '')}>
       <input
         type="range"
         min={min}
@@ -53,14 +54,12 @@ export function Slider({
           // Not on Tab: just passing through would apply the value
           if (VALUE_KEYS.has(e.key)) onCommit?.(value);
         }}
-        className="lc-slider flex-1 disabled:opacity-50"
-        style={{ ['--lc-slider-pct' as const]: pct } as React.CSSProperties}
+        className="lc-slider flex-1"
+        style={{ '--lc-slider-pct': pct } as CSSProperties}
         aria-label={label}
+        aria-valuetext={shown}
       />
-      <span className="text-xs font-mono text-text-strong tabular-nums w-14 text-right">
-        {value}
-        {unit ? <span className="text-mute ml-0.5">{unit}</span> : null}
-      </span>
+      <span className="text-sm font-semibold text-strong min-w-12 text-right">{shown}</span>
     </div>
   );
 }

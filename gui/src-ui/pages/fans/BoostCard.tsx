@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
+import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
+import { ErrorLine } from '@/components/Page';
 import { useBoostStore } from '@/stores/boost';
 
 const MINUTES = [1, 3];
+/** What a full ring stands for, the longest boost there is. */
+const FULL_SECONDS = 180;
+const RADIUS = 30;
+const LENGTH = 2 * Math.PI * RADIUS;
 
 function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -25,7 +31,7 @@ export function BoostCard() {
       if (Date.now() >= until) setUntil(null);
     };
     tick();
-    const timer = setInterval(tick, 500);
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [until, setUntil]);
 
@@ -43,37 +49,57 @@ export function BoostCard() {
   }
 
   const left = until == null ? 0 : Math.max(0, Math.ceil((until - now) / 1000));
-  const button =
-    'px-3 py-1.5 text-[11px] font-mono uppercase tracking-wide rounded-md border border-border text-text hover:border-accent hover:text-accent transition disabled:opacity-50';
 
   return (
     <Card title={t('fans.boost.title')}>
-      <p className="text-sm text-text">{t('fans.boost.body')}</p>
-      <div className="flex items-center gap-2 mt-3">
+      <div className="flex items-center gap-5">
         {until != null ? (
-          <>
-            <span className="text-2xl font-mono tabular-nums text-accent mr-2" role="timer">
+          <div className="relative w-[68px] h-[68px] shrink-0">
+            <svg viewBox="0 0 68 68" aria-hidden className="w-full h-full -rotate-90">
+              <circle
+                cx={34}
+                cy={34}
+                r={RADIUS}
+                fill="none"
+                stroke="var(--color-line)"
+                strokeWidth={5}
+              />
+              <circle
+                cx={34}
+                cy={34}
+                r={RADIUS}
+                fill="none"
+                stroke="var(--color-accent)"
+                strokeWidth={5}
+                strokeLinecap="round"
+                strokeDasharray={LENGTH}
+                strokeDashoffset={LENGTH * (1 - Math.min(1, left / FULL_SECONDS))}
+              />
+            </svg>
+            <span
+              role="timer"
+              className="absolute inset-0 flex items-center justify-center text-base font-semibold text-strong"
+            >
               {clock(left)}
             </span>
-            <button type="button" onClick={() => boost(0)} disabled={busy} className={button}>
+          </div>
+        ) : null}
+        <p className="text-sm text-text max-w-[62ch]">{t('fans.boost.body')}</p>
+        <div className="flex gap-2 ml-auto">
+          {until != null ? (
+            <Button onClick={() => boost(0)} disabled={busy}>
               {t('fans.boost.stop')}
-            </button>
-          </>
-        ) : (
-          MINUTES.map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => boost(m * 60)}
-              disabled={busy}
-              className={button}
-            >
-              {t('fans.boost.minutes', { m })}
-            </button>
-          ))
-        )}
+            </Button>
+          ) : (
+            MINUTES.map((m) => (
+              <Button key={m} onClick={() => boost(m * 60)} disabled={busy}>
+                {t('common.minutes', { m })}
+              </Button>
+            ))
+          )}
+        </div>
       </div>
-      {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
+      <ErrorLine>{err}</ErrorLine>
     </Card>
   );
 }

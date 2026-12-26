@@ -9,27 +9,17 @@ interface Props {
 
 export function Card({ title, action, children, className }: Props) {
   return (
-    <section
-      className={
-        'relative bg-bg-elev border border-border rounded-xl p-4 ' +
-        'before:absolute before:inset-x-0 before:top-0 before:h-px ' +
-        'before:bg-linear-to-r before:from-transparent before:via-white/10 before:to-transparent ' +
-        'before:pointer-events-none ' +
-        (className ?? '')
-      }
-    >
-      {(title !== undefined || action !== undefined) && (
-        <header className="flex items-center justify-between mb-3">
+    <section className={'bg-card border border-line rounded-lg p-4 ' + (className ?? '')}>
+      {title !== undefined || action !== undefined ? (
+        <header className="flex items-center justify-between gap-4 min-h-6 mb-3">
           {title !== undefined ? (
-            <span className="text-[11px] font-mono uppercase tracking-widest text-mute">
-              {title}
-            </span>
+            <h2 className="text-sm font-semibold text-strong">{title}</h2>
           ) : (
             <span />
           )}
-          {action ? <div>{action}</div> : null}
+          {action}
         </header>
-      )}
+      ) : null}
       {children}
     </section>
   );

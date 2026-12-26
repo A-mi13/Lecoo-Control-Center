@@ -44,8 +44,9 @@ vi.mock('react-i18next', () => ({
 import Power from './Power';
 
 function activeButton(name: string) {
-  const btn = screen.getByRole('button', { name });
-  return btn.className.includes('bg-accent');
+  // The big card, not the option of the same name in the automatic rules below
+  const btn = screen.getAllByRole('radio', { name: new RegExp(name) })[0]!;
+  return btn.getAttribute('aria-checked') === 'true';
 }
 
 beforeEach(() => {
@@ -61,9 +62,9 @@ it('keeps the applied profile selected after a successful apply', async () => {
   render(<Power />);
 
   // Wait until the daemon's current profile has been adopted.
-  await waitFor(() => expect(activeButton('Default')).toBe(true));
+  await waitFor(() => expect(activeButton('profile.default')).toBe(true));
 
-  fireEvent.click(screen.getByRole('button', { name: 'Performance' }));
+  fireEvent.click(screen.getAllByRole('radio', { name: /profile.performance/ })[0]!);
 
   // Let the apply promise, state updates, and any follow-up fetches settle.
   await waitFor(() =>
@@ -73,6 +74,6 @@ it('keeps the applied profile selected after a successful apply', async () => {
     await new Promise((r) => setTimeout(r, 20));
   });
 
-  expect(activeButton('Performance')).toBe(true);
-  expect(activeButton('Default')).toBe(false);
+  expect(activeButton('profile.performance')).toBe(true);
+  expect(activeButton('profile.default')).toBe(false);
 });

@@ -1,7 +1,9 @@
-import type { BatteryGauge } from '@/stores/telemetry';
+import type { StripTone } from '@/components/ChargeStrip';
+import type { BatteryGauge, TelemetrySample } from '@/stores/telemetry';
 
 export interface StatusInput {
-  gauge: BatteryGauge;
+  /** Negative while discharging. null when the board has no gauge. */
+  currentMa: number | null;
   /** Charge level as the EC reports it, 0..=100. */
   soc: number;
   acConnected: boolean | null;
@@ -10,28 +12,44 @@ export interface StatusInput {
   limitMax: number;
 }
 
-export type BatteryStatus =
-  | { kind: 'charging'; toLimit: boolean }
-  | { kind: 'discharging' }
-  /** On AC and not charging because the limit says so. */
-  | { kind: 'held' }
-  | { kind: 'full' }
-  | { kind: 'idle' };
+export type BatteryStatus = 'charging' | 'discharging' | 'held' | 'full' | 'idle';
 
-export function hasLimit(min: number, max: number): boolean {
-  return max > 0 && max < 100 && min < max;
+const LOW_SOC = 20;
+
+export function limitOf(s: Pick<StatusInput, 'limitMin' | 'limitMax'>): [number, number] | null {
+  return s.limitMax > 0 && s.limitMax < 100 && s.limitMin < s.limitMax
+    ? [s.limitMin, s.limitMax]
+    : null;
+}
+
+export function statusInput(s: TelemetrySample): StatusInput {
+  return {
+    currentMa: s.battery?.currentMa ?? null,
+    soc: s.batteryPercent,
+    acConnected: s.acConnected,
+    limitMin: s.charge.limitMin,
+    limitMax: s.charge.limitMax,
+  };
 }
 
 export function batteryStatus(s: StatusInput): BatteryStatus {
-  const limited = hasLimit(s.limitMin, s.limitMax);
-  if (s.gauge.currentMa > 0) return { kind: 'charging', toLimit: limited };
-  if (s.gauge.currentMa < 0) return { kind: 'discharging' };
-  if (s.acConnected !== true) return { kind: 'idle' };
+  if (s.currentMa != null && s.currentMa !== 0) {
+    return s.currentMa > 0 ? 'charging' : 'discharging';
+  }
+  if (s.acConnected !== true) {
+    return s.acConnected === false && s.currentMa == null ? 'discharging' : 'idle';
+  }
+  const limit = limitOf(s);
   // Between the two values the charger waits for the lower one, so that's
   // holding as well. Below it, not charging has some other reason.
-  if (limited && s.soc >= s.limitMin) return { kind: 'held' };
-  if (s.soc >= 99) return { kind: 'full' };
-  return { kind: 'idle' };
+  if (limit && s.soc >= (s.currentMa == null ? limit[1] : limit[0])) return 'held';
+  if (s.soc >= 99) return 'full';
+  return s.currentMa == null ? 'charging' : 'idle';
+}
+
+export function stripTone(status: BatteryStatus, soc: number): StripTone {
+  if (status === 'charging') return 'ok';
+  return status === 'discharging' && soc <= LOW_SOC ? 'warn' : 'accent';
 }
 
 /** A trickle gives estimates of several days, which tell nobody anything. */

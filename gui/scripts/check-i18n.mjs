@@ -16,24 +16,13 @@ const dir = path.resolve(here, '../src-ui/i18n');
 const LOCALES = ['en', 'ru', 'zh'];
 const REFERENCE = 'en';
 
-// Values that legitimately stay the same across locales — proper names,
-// abbreviations the daemon expects, units we render verbatim.
+// Values that legitimately stay the same across locales: names and units.
 const SHARED_VALUES = new Set([
   'app.name',
-  'settings.temp.celsius',
-  'settings.temp.fahrenheit',
-  'settings.daemon_group',
-  'settings.daemon.endpoint_value',
-  'settings.about.license',
-  'led.preset.smooth',
   'led.preset.ping',
-  // The five battery-limit identifiers are PascalCase tags that match
-  // ipc::ChargeLimit variants; only the *_desc keys carry prose.
-  'battery.limit.FullCapacity',
-  'battery.limit.HighCapacity',
-  'battery.limit.Balanced',
-  'battery.limit.MaximumLifespan',
-  'battery.limit.DeskMode',
+  'battery.watts',
+  'battery.fact.volts',
+  'battery.fact.watt_hours',
 ]);
 
 function readLocale(code) {
@@ -95,6 +84,30 @@ for (const code of LOCALES) {
     if (untranslated.length > 20) {
       console.log(`  ... and ${untranslated.length - 20} more`);
     }
+  }
+}
+
+// Keys the code asks for. Template keys only count up to the first ${}.
+const srcDir = path.resolve(here, '../src-ui');
+const sources = fs
+  .readdirSync(srcDir, { recursive: true })
+  .filter((f) => /\.tsx?$/.test(f) && !f.includes('.test.'))
+  .map((f) => fs.readFileSync(path.join(srcDir, f), 'utf8'))
+  .join('\n');
+const literal = new Set([...sources.matchAll(/'([a-z_]+(?:\.[a-z_0-9]+)+)'/g)].map((m) => m[1]));
+const prefixes = [...sources.matchAll(/`([a-z_]+(?:\.[a-z_0-9]+)*\.)\$\{/g)].map((m) => m[1]);
+const roots = new Set([...refKeys].map((k) => k.split('.')[0]));
+
+for (const k of literal) {
+  if (roots.has(k.split('.')[0]) && !refKeys.has(k)) {
+    problems += 1;
+    console.log(`used in the code but missing from ${REFERENCE}: ${k}`);
+  }
+}
+for (const k of refKeys) {
+  if (!literal.has(k) && !prefixes.some((p) => k.startsWith(p))) {
+    problems += 1;
+    console.log(`never used: ${k}`);
   }
 }
 

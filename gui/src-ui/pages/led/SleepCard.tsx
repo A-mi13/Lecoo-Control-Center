@@ -2,26 +2,21 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { Card } from '@/components/Card';
-import { Segment } from '@/components/Segment';
+import { ErrorLine } from '@/components/Page';
 import { useAdoptSettings, type DaemonSettings } from '@/hooks/useDaemonSettings';
-import { PRESETS, type BreathConfig, type PresetName } from './presets';
+import { PRESETS, presetOf, type PresetName } from './presets';
 
 /** Calm ones only: nobody wants a strobe next to the bed. */
 const SLEEP_PRESETS: PresetName[] = ['sleep', 'zen', 'sonar', 'smooth'];
 
 type Choice = 'off' | 'auto' | PresetName;
 
-function sameConfig(a: BreathConfig, b: BreathConfig): boolean {
-  return (Object.keys(a) as (keyof BreathConfig)[]).every((k) => a[k] === b[k]);
-}
-
 /** null when the daemon holds something this card doesn't offer. */
 export function sleepChoice(s: DaemonSettings): Choice | null {
   if (s.ledSleepMode === 'Auto') return 'auto';
   if (s.ledSleepMode === 'Static') return s.ledSleepStatic === 0 ? 'off' : null;
-  const cfg = s.ledSleepConfig;
-  if (!cfg) return null;
-  return SLEEP_PRESETS.find((name) => sameConfig(PRESETS[name], cfg)) ?? null;
+  const name = s.ledSleepConfig ? presetOf(s.ledSleepConfig) : null;
+  return name && SLEEP_PRESETS.includes(name) ? name : null;
 }
 
 function toMode(choice: Choice) {
@@ -60,19 +55,28 @@ export function SleepCard({ settings, refresh, hasAnimation }: Props) {
     }
   }
 
-  const options: { value: Choice; label: string }[] = [
-    { value: 'off', label: t('led.sleep.off') },
-    { value: 'auto', label: t('led.mode.auto') },
-    ...(hasAnimation
-      ? SLEEP_PRESETS.map((name) => ({ value: name, label: t(`led.preset.${name}`) }))
-      : []),
-  ];
-
   return (
     <Card title={t('led.sleep.title')}>
-      <p className="text-sm text-text mb-3">{t('led.sleep.body')}</p>
-      <Segment options={options} value={choice} onChange={apply} disabled={busy} size="sm" />
-      {err ? <p className="text-xs text-warn font-mono mt-2">{err}</p> : null}
+      <select
+        aria-label={t('led.sleep.title')}
+        value={choice ?? ''}
+        onChange={(e) => apply(e.target.value as Choice)}
+        disabled={!settings}
+        className="h-8 w-full px-2 rounded border border-ctl bg-card text-sm text-text disabled:opacity-50"
+      >
+        {choice == null ? <option value="">{t('led.sleep.other')}</option> : null}
+        <option value="off">{t('led.sleep.off')}</option>
+        <option value="auto">{t('led.mode.auto')}</option>
+        {hasAnimation
+          ? SLEEP_PRESETS.map((name) => (
+              <option key={name} value={name}>
+                {t(`led.preset.${name}`)}
+              </option>
+            ))
+          : null}
+      </select>
+      <p className="text-sm text-mute mt-3">{t('led.sleep.body')}</p>
+      <ErrorLine>{err}</ErrorLine>
     </Card>
   );
 }

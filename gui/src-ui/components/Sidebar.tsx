@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { NavLink } from 'react-router-dom';
+import { FanIcon } from '@/components/icons';
 import { useUpdatesStore } from '@/stores/updates';
 
 type IconKind =
@@ -37,19 +38,14 @@ export function Sidebar() {
   ];
 
   return (
-    <aside className="w-[220px] shrink-0 bg-bg-sidebar border-r border-border flex flex-col">
-      <div className="px-5 py-5 border-b border-border">
-        <div className="text-[11px] font-mono uppercase tracking-widest text-mute">lecoo</div>
-        <div className="text-sm font-semibold text-text-strong mt-0.5">{t('app.name')}</div>
-      </div>
-
-      <nav className="flex-1 px-2 py-3 flex flex-col gap-4">
+    <aside className="w-[220px] shrink-0 bg-side border-r border-line flex flex-col">
+      <nav aria-label={t('app.name')} className="flex-1 px-2 py-3 flex flex-col gap-4">
         <NavItemRow to="/" icon="overview" label={t('nav.overview')} end />
         <NavGroup title={t('nav.hardware')} items={hardware} />
         <NavGroup title={t('nav.lighting')} items={lighting} />
       </nav>
 
-      <div className="px-2 py-2 border-t border-border">
+      <div className="px-2 py-2 border-t border-line">
         <NavItemRow to="/settings" icon="settings" label={t('nav.settings')} badge={updateNote} />
       </div>
     </aside>
@@ -59,7 +55,7 @@ export function Sidebar() {
 function NavGroup({ title, items }: { title: string; items: NavItem[] }) {
   return (
     <div className="flex flex-col">
-      <div className="px-3 py-1 text-[10px] font-mono uppercase tracking-widest text-mute">{title}</div>
+      <div className="px-3 py-1 text-xs text-mute">{title}</div>
       <div className="flex flex-col">
         {items.map((it) => (
           <NavItemRow key={it.to} to={it.to} icon={it.icon} label={it.label} />
@@ -88,10 +84,8 @@ function NavItemRow({
       to={to}
       end={end}
       className={({ isActive }) =>
-        'group relative flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition ' +
-        (isActive
-          ? 'bg-accent-bg text-accent'
-          : 'text-text hover:bg-bg-elev hover:text-text-strong')
+        'relative flex items-center gap-3 h-9 px-3 rounded text-sm transition-colors duration-100 ' +
+        (isActive ? 'bg-sel text-strong font-semibold' : 'text-text hover:bg-hover')
       }
     >
       {({ isActive }) => (
@@ -99,7 +93,7 @@ function NavItemRow({
           {isActive && (
             <span
               aria-hidden
-              className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-accent shadow-[0_0_8px_var(--color-accent)]"
+              className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-accent"
             />
           )}
           <Icon kind={icon} className="w-4 h-4 shrink-0" />
@@ -126,6 +120,7 @@ function Icon({ kind, className }: { kind: IconKind; className?: string }) {
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
     viewBox: '0 0 24 24',
+    'aria-hidden': true,
     className,
   };
   switch (kind) {
@@ -139,15 +134,7 @@ function Icon({ kind, className }: { kind: IconKind; className?: string }) {
         </svg>
       );
     case 'fans':
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="12" r="2" />
-          <path d="M12 10c0-3 0-7 3-7s3 4 0 7" />
-          <path d="M14 12c3 0 7 0 7 3s-4 3-7 0" />
-          <path d="M12 14c0 3 0 7-3 7s-3-4 0-7" />
-          <path d="M10 12c-3 0-7 0-7-3s4-3 7 0" />
-        </svg>
-      );
+      return <FanIcon className={className} />;
     case 'power':
       return (
         <svg {...common}>
