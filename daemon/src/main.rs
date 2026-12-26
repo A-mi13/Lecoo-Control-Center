@@ -85,6 +85,9 @@ fn process_ipc_connection(mut conn: DaemonWorker) {
 /// Process system/service events
 fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent>) {
     let ec = EC.get().expect("impossible crash");
+    // Without one every standby would log a failure that isn't
+    #[cfg(windows)]
+    let has_led = !matches!(ec.profile.led, ec::LedOps::None);
 
     let read_and_save_state = |ec: &ec::EcDevice| {
         handlers::adopt_hardware_state(ec);
@@ -150,8 +153,8 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
             services::InternalEvent::StandbyEntered => {
                 log::info!("Entering Modern Standby");
                 if let Ok(state) = handlers::get_state() {
-                    if let Err(e) = ec::apply_led_mode(ec, &state.led_on_sleep) {
-                        log::debug!("Sleep LED not applied: {e}");
+                    if has_led && let Err(e) = ec::apply_led_mode(ec, &state.led_on_sleep) {
+                        log::warn!("Sleep LED not applied: {e}");
                     }
                     handlers::release_fans(ec);
                 }
@@ -161,8 +164,8 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
             services::InternalEvent::StandbyLeft => {
                 log::info!("Leaving Modern Standby");
                 if let Ok(state) = handlers::get_state() {
-                    if let Err(e) = ec::apply_led_mode(ec, &state.led_mode) {
-                        log::debug!("LED not restored after standby: {e}");
+                    if has_led && let Err(e) = ec::apply_led_mode(ec, &state.led_mode) {
+                        log::warn!("LED not restored after standby: {e}");
                     }
                     if let Err(e) = fan_boost::apply_saved(ec, &state) {
                         log::warn!("Fan mode not restored after standby: {e}");

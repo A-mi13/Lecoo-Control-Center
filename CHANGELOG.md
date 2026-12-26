@@ -5,7 +5,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
-(nothing yet — the next entry will land here.)
+### Changed
+- If the LED ring can't be switched for standby or back, the daemon log says so.
+  Until now such a failure left no trace.
 
 ## [0.5.0] - 2026-12-26
 
@@ -47,7 +49,7 @@ was ever published.
 - **LED ring while asleep.** Windows reports standby, hibernation and Fast
   Startup to a service as the same event, so upstream treats every one of them
   as a shutdown. The daemon now tells them apart by the Kernel-Power log.
-  Checked against recorded sleep events, not yet confirmed by eye on a laptop.
+  Confirmed on an N155A.
 - **Overheat alarm**: the ring flashes above a CPU temperature you choose.
 - Minimum and maximum temperatures since the app was started.
 - A switch for the daemon's anonymous statistics, with a description of what is
