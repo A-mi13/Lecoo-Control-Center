@@ -47,6 +47,7 @@ was ever published.
 - **LED ring while asleep.** Windows reports standby, hibernation and Fast
   Startup to a service as the same event, so upstream treats every one of them
   as a shutdown. The daemon now tells them apart by the Kernel-Power log.
+  Checked against recorded sleep events, not yet confirmed by eye on a laptop.
 - **Overheat alarm**: the ring flashes above a CPU temperature you choose.
 - Minimum and maximum temperatures since the app was started.
 - A switch for the daemon's anonymous statistics, with a description of what is
