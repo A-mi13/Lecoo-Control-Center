@@ -188,8 +188,8 @@ function FansSummaryCard({
   cpu: number;
   gpu: number;
 }) {
-  // Scale of the bar only, the fans top out below this.
-  const max = 6000;
+  // Scale of the bar only: an N155A reaches about 6530 rpm on boost.
+  const max = 6600;
   const cpuPct = Math.min(100, (cpu / max) * 100);
   const gpuPct = Math.min(100, (gpu / max) * 100);
 

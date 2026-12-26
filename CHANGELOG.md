@@ -39,6 +39,9 @@ was ever published.
   stays current while the window is hidden, without extra reads from the EC.
 
 ### Changed
+- **The app follows the hardware live.** Changes made past it (backlight and
+  profile hotkeys, the CLI, the automatic profile) show up on the open page and
+  are saved, so they survive a reboot too.
 - Forced fans are handed back to the EC in standby, on shutdown and when the
   daemon stops. The selected mode returns on wake-up.
 - The EC is not sampled in Modern Standby. The charge limit is re-checked once a
