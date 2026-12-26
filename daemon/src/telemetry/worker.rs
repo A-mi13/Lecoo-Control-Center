@@ -89,6 +89,10 @@ fn flush(agent: &ureq::Agent, pending: &mut VecDeque<TelemetryPayload>) {
 /// A tick is skipped entirely if any part is unreadable: a half-filled sample
 /// with defaults standing in for real registers would be worse than no sample.
 fn collect_status() -> Option<TelemetryData> {
+    // Not worth waking the EC for
+    if crate::services::in_standby() {
+        return None;
+    }
     let ec = crate::EC.get()?;
     let state = crate::handlers::get_state().ok()?;
 

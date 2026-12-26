@@ -195,7 +195,7 @@
       "remaining": "Charge left",
       "full": "Full capacity",
       "voltage": "Voltage",
-      "cell": "cell"
+      "per_cell": "{{v}} V per cell"
     }
   },
   "keyboard": {

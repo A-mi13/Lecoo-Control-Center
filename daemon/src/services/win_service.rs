@@ -128,6 +128,7 @@ fn my_service_main(_arguments: Vec<std::ffi::OsString>) {
                         }
 
                         PowerEventParam::ResumeAutomatic | PowerEventParam::ResumeSuspend => {
+                            win_standby::mark_awake();
                             let _ = tx.send(InternalEvent::SystemWakingUp);
                         }
 

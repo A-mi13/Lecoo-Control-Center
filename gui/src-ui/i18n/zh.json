@@ -195,7 +195,7 @@
       "remaining": "剩余电量",
       "full": "满充容量",
       "voltage": "电压",
-      "cell": "单体"
+      "per_cell": "每单体 {{v}} V"
     }
   },
   "keyboard": {

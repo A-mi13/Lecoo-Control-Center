@@ -33,7 +33,7 @@ export function GaugeCard({ gauge }: { gauge: BatteryGauge }) {
     [
       t('battery.gauge.voltage'),
       `${(gauge.voltageMv / 1000).toFixed(2)} V` +
-        (gauge.cellMv ? ` · ${(gauge.cellMv / 1000).toFixed(2)} V × ${t('battery.gauge.cell')}` : ''),
+        (gauge.cellMv ? ` · ${t('battery.gauge.per_cell', { v: (gauge.cellMv / 1000).toFixed(2) })}` : ''),
     ],
   ];
 

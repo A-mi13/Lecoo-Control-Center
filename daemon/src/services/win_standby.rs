@@ -57,6 +57,12 @@ pub fn in_standby() -> bool {
     IN_STANDBY.load(Ordering::Relaxed)
 }
 
+/// A resume notification from the service manager. Normally 507 has cleared the
+/// flag already, this covers a record that never arrived
+pub fn mark_awake() {
+    IN_STANDBY.store(false, Ordering::Relaxed);
+}
+
 /// Lives as long as the process: the handle is never closed on purpose.
 pub fn watch(tx: Sender<InternalEvent>) {
     if SENDER.set(tx).is_err() {

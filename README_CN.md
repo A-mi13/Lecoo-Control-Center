@@ -28,7 +28,7 @@
 - **应用内诊断,便于报告 Bug** —— Settings → Diagnostics → Copy diagnostics 会把 GUI 版本、操作系统信息、最近的守护进程错误和当前日志尾部打包为 markdown,直接粘贴到 GitHub issue 即可。Verbose logging 也在同一界面开关。
 - **守护进程改进(本分叉)** —— 休眠唤醒后的状态恢复、Windows 11 25H2 自启动修复(守护进程服务与 `inpoutx64` 内核驱动在开机时的竞争现在通过重试循环来化解,MSI 也将服务配置为失败后自动重启)、EC I/O 锁竞争保护。**服务端风扇曲线**有意不放在本分叉,它属于上游守护进程(见*已知限制*)。进度记录在 [CHANGELOG.md](CHANGELOG.md)。
 
-其余部分 —— EC HRAM 探测、PWM 控制、FlexiCharger 阈值、LED 环动画、主板配置与能力探测、IPC 线协议 —— 全部沿用上游。本分叉当前跟踪上游 **0.5.0-beta**。
+其余部分 —— EC HRAM 探测、PWM 控制、FlexiCharger 阈值、LED 环动画、主板配置与能力探测、IPC 线协议 —— 全部沿用上游。本分叉当前跟踪上游 **0.6.0**。
 
 ### Linux 支持
 
@@ -60,16 +60,17 @@ GUI 处于 **Beta** 阶段。全部七个功能阶段(shell、遥测、仪表盘
 
 ## 功能
 
-- ✨ **实时遥测** —— CPU 与系统温度,CPU/GPU 风扇 RPM,通过 IPC 每秒刷新。最长 30 分钟的历史驱动温度图(30 秒 / 60 秒 / 5 分 / 30 分时间窗)与四个带 sparkline 的统计磁贴。
-- 🌡️ **风扇模式** —— 自动(EC 内置温控表,跟随激活的电源配置)与全速(两个风扇 100%)。GUI 有意不提供自定义曲线,见下方*已知限制*。
-- ⚡ **电源配置** —— 仪表盘、Power 页面与系统托盘均可一键切换 Silent / Default / Performance。
+- ✨ **实时遥测** —— CPU 与系统温度,CPU/GPU 风扇 RPM,通过 IPC 每 3–10 秒刷新(可选)。最长 30 分钟的历史驱动温度图(30 秒 / 60 秒 / 5 分 / 30 分时间窗)与四个带 sparkline 的统计磁贴。
+- 🌡️ **风扇模式** —— 自动(EC 内置温控表,跟随激活的电源配置)与全速。**强力散热**让两个风扇以最高转速运行 1 或 3 分钟,然后自动恢复所选模式;计时器位于守护进程中,关闭应用不会让风扇一直全速运转。待机、关机和守护进程停止时,强制模式会解除并交还 EC。GUI 有意不提供手动转速和曲线,见下方*已知限制*。
+- ⚡ **电源配置** —— 仪表盘、Power 页面与系统托盘均可一键切换 Silent / Default / Performance,也可选择在接通或断开充电器时自动切换。
 - 🔋 **电池充电限制(FlexiCharger)** —— 由守护进程针对检测到的主板返回的预设(N155A 系列为 Full / High / Balanced / Maximum Lifespan / Desk Mode),每项标注真实百分比范围与简短说明。采用其他充电后端的主板会获得各自的选项,而非硬编码列表。
+- 🩺 **电池状况** —— 健康度、循环次数、功率、剩余时间(或距充电上限的时间)、mAh 与 Wh 容量、电压。在主板支持时,可在预设之外自定义充电范围。
 - 🧩 **按硬件能力显示控件** —— GUI 通过 `GetCapabilities` 询问守护进程主板支持哪些功能,并隐藏无法控制的部分:风扇、电源配置、键盘背光与 LED 环均反映真实硬件,而不是假定为 Lecoo Pro 14。
 - ⌨️ **键盘背光** —— Off / Low / Medium / High 预设以及 0–255 的自定义滑块。三排键盘预览实时跟随,所见即所得。
-- 💡 **后部 LED 环** —— Auto(交给 EC)、Static(0–255 滑块 + 发光环预览)或 Animation:完整呼吸构造器(最大亮度、上升/下降步长、最大/最小处停留)与十一个命名预设(smooth、sleep、alert、zen、ping、energetic、warning、vacuum、panic、sonar、toxic),每个预设带缩略呼吸曲线。
+- 💡 **后部 LED 环** —— Auto(交给 EC)、Static(0–255 滑块 + 发光环预览)或 Animation:完整呼吸构造器与十一个命名预设。还可单独设置睡眠时的效果,以及 CPU 过热时闪烁。
 - 🎨 **主题** —— 浅色、深色、自动(跟随 `prefers-color-scheme`)。色彩通过 CSS 变量,图表、sparkline 与 LED 预览始终与主题一致。
 - 🌍 **本地化** —— 内置 English、Русский、中文。在 Settings 中切换并持久化。
-- 📌 **系统托盘** —— 左键打开窗口;菜单含 Power 配置子菜单与风扇模式子菜单;关闭窗口最小化到托盘,Quit 才是真正退出。
+- 📌 **系统托盘** —— 提示中显示实时温度,可快速切换电源配置与风扇,支持关闭到托盘和最小化启动。
 - 🔧 **应用内诊断** —— 打开日志目录按钮、一键 Copy diagnostics、runtime Verbose logging 开关。详见下文 *报告 Bug*。
 
 底层 CLI(`lecoo-ctrl ...`)命令 —— 见 [上游 README](https://github.com/LaVashikk/Lecoo-Control-Center)。CLI 在此分叉保留未改。
@@ -110,8 +111,8 @@ sc query LecooControlDaemon
 
 需要:
 
-- Rust 稳定版(1.80+),通过 [rustup](https://rustup.rs/) 安装。
-- Node.js 20+ 与 pnpm 9+(用于 GUI 前端)。
+- [rustup](https://rustup.rs/):会自动使用 `rust-toolchain.toml` 中固定的版本。
+- Node.js 24+ 与 pnpm 10+(用于 GUI 前端)。
 - [Tauri 2 前置依赖](https://v2.tauri.app/start/prerequisites/)。Windows 上即 MSVC 构建工具 + WebView2(Windows 11 已自带)。
 
 ```bash
@@ -120,7 +121,7 @@ cd Lecoo-Control-Center
 
 # 守护进程 + CLI(release)
 cargo build --release -p lecoo-ec-daemon
-cargo build --release -p cli
+cargo build --release -p lecoo-ctrl
 
 # GUI 安装包(MSI)
 cd gui
@@ -138,6 +139,10 @@ target/release/bundle/msi/LecooControlCenter_<version>_x64_en-US.msi
 
 GUI 日常开发:`pnpm tauri dev` 在 `localhost:5173` 上启动 Vite 并打开窗口。Rust 端会重试连接守护进程;若服务未安装,连接指示会显示 "Daemon not reachable"。
 
+## 匿名统计
+
+守护进程来自原项目,会向**原作者**(而非本分叉)发送匿名统计:主板、厂商与型号、BIOS 版本、CPU、操作系统、可用功能、已应用的设置、温度、风扇转速、电量以及守护进程的警告和错误。默认开启。可在**设置 → 守护进程 → 匿名统计**中关闭;更新和恢复默认设置都会保留该选择。
+
 ## 报告 Bug
 
 如果某处行为异常,最便捷的提交 Issue 方式来自 GUI 本身:
@@ -154,7 +159,8 @@ GUI 日常开发:`pnpm tauri dev` 在 `localhost:5173` 上启动 Vite 并打开�
 - **MSI 尚未代码签名。** 首次运行时 Windows SmartScreen 会提示"未识别的应用程序"——点击*更多信息 → 仍然运行*。GUI 发布带签名版本后会处理。
 - **GUI 不提供自定义风扇曲线。** 在客户端评估曲线(如 `0.1.0` / `0.1.1`)意味着每秒多次访问 EC。在这些主板上 EC port-I/O 经常触发系统管理中断(SMI),会短暂阻塞整个 CPU,表现为 DPC 延迟、声音卡顿、游戏掉帧。正确实现需要迟滞、守护进程崩溃保护和分主板调校——属于上游守护进程的职责,我们会在它就绪后接入。在此之前,使用 EC 内置温控表(自动模式)是正确做法。
 - **应用内更新检查只会跳转到发布页面**,不会下载也不会安装新 MSI。Tauri 完整 updater 需要签名构建,签名前保留为提示模式。
-- **遥测以 0.33 Hz(每 3 秒一次)采样**,窗口被隐藏时完全暂停,以将 EC port-I/O 流量压到最低。
+- **传感器轮询保持轻量。** 窗口打开时默认每 3 秒一次,隐藏时每分钟一次,Modern Standby 期间完全不采样。
+- **睡眠 LED 仅在真正睡眠时生效。** Windows 向服务报告待机、休眠和快速启动时使用同一事件;守护进程通过 Kernel-Power 日志加以区分。该效果仅用于 Modern Standby,关机和休眠时灯环熄灭。
 
 ## 架构
 
@@ -162,14 +168,15 @@ Cargo workspace。主要成员:
 
 ```
 Lecoo-Control-Center/
-├── ipc/        # 共享类型与 named-pipe IPC 协议(bincode Encode/Decode)
+├── ipc/        # named-pipe IPC 协议(JSON 帧)
+├── types/      # 守护进程、CLI 与 GUI 的共享类型
 ├── daemon/     # 后台服务:EC 驱动、IPC 服务端、服务生命周期
 ├── cli/        # `lecoo-ctrl` 命令行
 ├── gui/        # Tauri 2 桌面应用(Rust 后端 + React/TS 前端)
 └── libs/       # 原生依赖(inpoutx64.dll)
 ```
 
-GUI 通过与 CLI 完全相同的 named pipe(`lecoo_ctl_daemon`)与守护进程通信,因此二者可以并存。GUI 的 Rust 端拥有 1 Hz 轮询器,向 WebView 派发 `telemetry` 与 `connection-status` 事件;用户操作(设定风扇模式、应用曲线、切换配置……)通过 Tauri 命令回到同一 IPC 通道。
+GUI 通过与 CLI 完全相同的 named pipe(`lecoo_ctl_daemon`)与守护进程通信,因此二者可以并存。GUI 的 Rust 端拥有轮询器,向 WebView 派发 `telemetry` 与 `connection-status` 事件;用户操作(设定风扇模式、切换配置……)通过 Tauri 命令回到同一 IPC 通道。
 
 ## 许可证
 

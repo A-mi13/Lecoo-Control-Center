@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import UPlotReact from 'uplot-react';
 import type uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -19,6 +20,8 @@ function cssColor(name: string): string {
 
 export function TempChart({ samples, rangeSeconds, height = 200 }: Props) {
   const { unit } = useTemperature();
+  const { i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage;
   const theme = useResolvedTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -53,6 +56,10 @@ export function TempChart({ samples, rangeSeconds, height = 200 }: Props) {
       scales: { x: { time: true }, y: { auto: true } },
       axes: [
         {
+          // The built-in labels are always US style, 12:20pm
+          space: 90,
+          values: (_u, splits) =>
+            splits.map((sec) => new Date(sec * 1000).toLocaleTimeString(locale)),
           stroke: cssColor('--color-mute'),
           grid: { stroke: cssColor('--color-border'), width: 0.5 },
         },
@@ -79,7 +86,7 @@ export function TempChart({ samples, rangeSeconds, height = 200 }: Props) {
     }),
     // `theme` isn't read here, but cssColor() returns different values after it changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [width, height, theme],
+    [width, height, theme, locale],
   );
 
   const ready = width > 0 && (data[0]?.length ?? 0) > 0;

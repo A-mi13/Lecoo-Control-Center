@@ -87,8 +87,9 @@ fn run() {
         }
         last = Some(now);
 
-        // Nobody is looking and the CPU is idle, let the EC sleep as well
-        if crate::services::in_standby() {
+        // Nobody is looking and the CPU is idle, let the EC sleep as well.
+        // A client asking for live numbers means we're awake whatever the flag says
+        if crate::services::in_standby() && pace() == PASSIVE_TICK {
             continue;
         }
 

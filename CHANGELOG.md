@@ -7,7 +7,79 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 (nothing yet — the next entry will land here.)
 
+## [0.4.0-beta] - 2026-12-26
+
+Synced with upstream `0.6.0`. Also the first release to carry everything listed
+under `0.3.0-beta`: that tag was pushed, but its build failed and no installer
+was ever published.
+
+> **Upgrading:** run the MSI, it replaces the app and the service together. The
+> IPC protocol changed, so an old daemon and a new GUI (or the other way round)
+> won't talk to each other. Your settings carry over, including the charge limit.
+
+### Added
+- **Battery condition**: health, charge cycles, power draw, time left or time
+  until the charge limit, capacity in mAh and Wh, voltage.
+- **Custom charge range** next to the presets, on boards that accept one.
+- **Fan boost** for 1 or 3 minutes. Both fans go to their maximum and return to
+  the selected mode on their own. The timer runs in the daemon and is capped
+  there, so closing the app can't leave the fans at full speed.
+- **Profile by power source**: optionally switch the power profile when the
+  charger is plugged in or pulled out.
+- **LED ring while asleep.** Windows reports standby, hibernation and Fast
+  Startup to a service as the same event, so upstream treats every one of them
+  as a shutdown. The daemon now tells them apart by the Kernel-Power log.
+- **Overheat alarm**: the ring flashes above a CPU temperature you choose.
+- Minimum and maximum temperatures since the app was started.
+- A switch for the daemon's anonymous statistics, with a description of what is
+  sent. They go to the original project's author and are on by default.
+- A clear message on boards the daemon doesn't support, instead of an endless
+  reconnect.
+- The tray menu follows the app's language and applies to both fans. Its tooltip
+  stays current while the window is hidden, without extra reads from the EC.
+
+### Changed
+- Forced fans are handed back to the EC in standby, on shutdown and when the
+  daemon stops. The selected mode returns on wake-up.
+- The EC is not sampled in Modern Standby. The charge limit is re-checked once a
+  minute; upstream does it on every sample, which is every few seconds while the
+  window is open.
+- Launching the app a second time brings up the running window instead of
+  starting another copy.
+- All Rust crates and npm packages updated: React 19, Vite 8, Tailwind 4,
+  TypeScript 7 and others. This closes 61 npm advisories (5 critical, nearly all
+  in build tools) and every known vulnerability among the Rust crates, `rustls`
+  and `serde_json` included.
+
+### Fixed
+- **Settings that did nothing.** "Start minimized", "Show tray icon",
+  "Temperature unit" and "Auto-check updates" were stored and never used.
+- **The temperature chart was drawn in black.** A canvas can't resolve CSS
+  variables. Time labels now follow the language too.
+- **A running LED animation reopened as "Smooth"** and was replaced by it on the
+  first edit.
+- Fans, Keyboard and LED pages briefly jumped back to the old value after a
+  change.
+- The window no longer freezes while the daemon is busy with the EC.
+- An update no longer resets the daemon's settings. Without the migration added
+  here, moving to upstream's new file format would drop the charge limit and turn
+  anonymous statistics back on for anyone who had opted out. "Restore defaults"
+  leaves that choice alone as well.
+- A protocol mismatch is reported as one instead of "failed to fill whole
+  buffer".
+- A change could be reported as failed after it had already reached the hardware,
+  if it coincided with a background sample.
+- CI and releases build again: the tests need Node 22 or newer, the workflows
+  were still on Node 20.
+
+### Notes
+- Manual fan speeds and a permanent Turbo mode exist in upstream's CLI but are
+  left out of the GUI: a fixed low speed can overheat the laptop under load, and
+  Turbo wears the fans out when left on.
+
 ## [0.3.0-beta] - 2026-08-07
+
+_Tagged, but never published: the release build failed. Shipped with 0.4.0-beta._
 
 A bug-hunt release. Two review passes over the GUI, the daemon and the IPC
 layer turned up a batch of real defects — several of them silent, where the app
