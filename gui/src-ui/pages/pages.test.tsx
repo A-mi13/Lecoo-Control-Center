@@ -95,6 +95,7 @@ function sample(desired: string, healthPct = 104.2): TelemetrySample {
     },
     charge: { desired, effective: desired, limitMin: 0, limitMax: 0, pending: null },
     acConnected: false,
+    fanBoostLeftS: null,
     timestampMs: Date.now(),
   };
 }
@@ -213,6 +214,17 @@ describe('fan boost', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'fans.mode.auto' })[0]!);
     await waitFor(() => expect(screen.queryByRole('timer')).toBeNull());
   });
+});
+
+it('follows the boost the daemon reports, also one started before the app', () => {
+  const { sync } = useBoostStore.getState();
+  sync(100);
+  const until = useBoostStore.getState().until!;
+  expect(Math.round((until - Date.now()) / 1000)).toBe(100);
+  sync(99);
+  expect(useBoostStore.getState().until).toBe(until);
+  sync(null);
+  expect(useBoostStore.getState().until).toBeNull();
 });
 
 it('changes the rule for one power source without losing the other', async () => {

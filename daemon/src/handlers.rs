@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use ipc::{DaemonCommand, ErrorCode, IpcError, IpcRequest, IpcResponse, SystemInfo};
-use lecoo_types::{caps::ChargeStatus, ec_types::*, settings::CurrentSettings};
+use lecoo_types::{caps::ChargeStatus, ec_types::*, metrics::Metrics, settings::CurrentSettings};
 
 #[cfg(windows)]
 const STATE_PATH: &str = "C:\\ProgramData\\LecooControl\\daemon_state.bin";
@@ -99,6 +99,39 @@ impl DaemonState for CurrentSettings {
     }
 }
 
+/// The change is in force already, so a full disk is no reason to fail it. But it
+/// won't survive a reboot then, and that has to be visible somewhere
+pub fn persist(state: &CurrentSettings) {
+    if let Err(e) = state.save() {
+        log::error!("Settings not saved, they will be lost on restart: {e:#}");
+    }
+}
+
+/// Picks up what was changed past the daemon: the keyboard backlight and power
+/// profile hotkeys go straight to the EC.
+///
+/// The state stays locked over the reads. A setter writes the EC first and the
+/// state second, so whatever is read here, the setter gets the last word.
+pub fn adopt_hardware_state(ec: &EcDevice) {
+    let Ok(mut state) = get_state() else { return };
+    let before = (state.keyboard_backlight, state.power_profile);
+
+    if !matches!(ec.profile.kbd, ec::KbdOps::None)
+        && let Ok(kbd) = ec::read_keyboard_backlight(ec)
+    {
+        state.keyboard_backlight = kbd;
+    }
+    if ec.profile.power.is_some()
+        && let Ok(profile) = ec::read_power_profile(ec)
+    {
+        state.power_profile = profile;
+    }
+
+    if before != (state.keyboard_backlight, state.power_profile) {
+        persist(&state);
+    }
+}
+
 const FANS: [FanIndex; 2] = [FanIndex::Cpu, FanIndex::Gpu];
 
 /// Gives forced fans back to the EC's own thermal table, for whenever nobody is
@@ -154,7 +187,10 @@ pub fn do_work(req: &IpcRequest) -> IpcResponse {
             }
             crate::metrics::METRICS
                 .lock()
-                .map(|m| IpcResponse::Metrics(m.clone()))
+                .map(|m| {
+                    let fan_boost_left_s = crate::fan_boost::seconds_left();
+                    IpcResponse::Metrics(Metrics { fan_boost_left_s, ..m.clone() })
+                })
                 .map_err(|_| anyhow!("Metrics lock poisoned"))
         }
 
@@ -224,14 +260,14 @@ fn process_daemon_command(ec: &EcDevice, command: &DaemonCommand) -> Result<IpcR
         DaemonCommand::SetOverheatAlert(c) => {
             let mut state = get_state()?;
             state.overheat_alert_c = *c;
-            let _ = state.save();
+            persist(&state);
             Ok(IpcResponse::Success)
         }
         DaemonCommand::SetSourceProfiles { ac, battery } => {
             let mut state = get_state()?;
             state.profile_on_ac = *ac;
             state.profile_on_battery = *battery;
-            let _ = state.save();
+            persist(&state);
             drop(state);
             crate::power_source::apply_now(ec);
             Ok(IpcResponse::Success)
@@ -239,7 +275,7 @@ fn process_daemon_command(ec: &EcDevice, command: &DaemonCommand) -> Result<IpcR
         DaemonCommand::SetLedOnSleep(mode) => {
             let mut state = get_state()?;
             state.led_on_sleep = *mode;
-            let _ = state.save();
+            persist(&state);
             Ok(IpcResponse::Success)
         }
         DaemonCommand::Read(addr) => Ok(IpcResponse::Byte(ec.read_abs(*addr)?)),
@@ -304,7 +340,7 @@ fn set_charge_intent(ec: &EcDevice, intent: &ChargeIntent) -> Result<IpcResponse
         }
         ec::Availability::Blocked(reason) => {
             get_state()?.charge = *intent;
-            let _ = get_state()?.save();
+            persist(&*get_state()?);
             return Ok(IpcResponse::Error(IpcError::new(ErrorCode::Precondition, reason, None)));
         }
         ec::Availability::Ready => {}
@@ -312,7 +348,7 @@ fn set_charge_intent(ec: &EcDevice, intent: &ChargeIntent) -> Result<IpcResponse
 
     ec::apply_charge(ec, intent)?;
     get_state()?.charge = *intent;
-    let _ = get_state()?.save();
+    persist(&*get_state()?);
     Ok(IpcResponse::Success)
 }
 
@@ -398,7 +434,7 @@ fn set_keyboard_backlight(ec: &EcDevice, level: &KeyboardBacklightLevel) -> Resu
     ec::apply_keyboard_backlight(ec, level)?;
     let mut state = get_state()?;
     state.keyboard_backlight = *level;
-    let _ = state.save();
+    persist(&state);
     Ok(IpcResponse::Success)
 }
 
@@ -409,7 +445,7 @@ fn set_fan_mode(ec: &EcDevice, fan: &FanIndex, mode: &FanMode) -> Result<IpcResp
         FanIndex::Cpu => state.fan_mode_cpu = *mode,
         FanIndex::Gpu => state.fan_mode_gpu = *mode,
     }
-    let _ = state.save();
+    persist(&state);
     drop(state);
 
     // Picking a mode ends a boost, and the other fan has to come down as well
@@ -435,7 +471,7 @@ fn set_power_profile(ec: &EcDevice, profile: &PowerProfile) -> Result<IpcRespons
     ec::apply_power_profile(ec, profile)?;
     let mut state = get_state()?;
     state.power_profile = *profile;
-    let _ = state.save();
+    persist(&state);
     Ok(IpcResponse::Success)
 }
 
@@ -443,7 +479,7 @@ fn set_led_mode(ec: &EcDevice, mode: &PowerLedMode) -> Result<IpcResponse> {
     ec::apply_led_mode(ec, mode)?;
     let mut state = get_state()?;
     state.led_mode = *mode;
-    let _ = state.save();
+    persist(&state);
     Ok(IpcResponse::Success)
 }
 

@@ -22,6 +22,8 @@ pub struct Telemetry {
     /// AC adapter plugged in, as reported by Windows' GetSystemPowerStatus.
     /// None means the GUI couldn't query the OS this tick.
     pub ac_connected: Option<bool>,
+    /// Seconds until the daemon ends a running fan boost.
+    pub fan_boost_left_s: Option<u16>,
     pub timestamp_ms: u64,
 }
 
@@ -90,7 +92,7 @@ pub struct ChargeState {
 /// The daemon's persisted settings, flattened for the frontend. Labels match
 /// the string unions the pages already use, so a page can seed its controls
 /// from the real hardware state instead of a hardcoded default.
-#[derive(Clone, Debug, serde::Serialize, Default)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
     /// "Silent" | "Default" | "Performance".

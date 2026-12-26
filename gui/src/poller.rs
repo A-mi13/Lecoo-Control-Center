@@ -96,6 +96,7 @@ async fn run(app: AppHandle) {
         // True right after connecting or resuming: the daemon's last sample
         // may be a minute old, so nudge it before showing numbers.
         let mut stale = true;
+        let mut known_settings = None;
 
         loop {
             if state.poll_paused.load(Ordering::Relaxed) {
@@ -148,6 +149,18 @@ async fn run(app: AppHandle) {
                     *state.capabilities.write() = None;
                     break;
                 }
+            }
+
+            // Settings also change without us: hotkeys, the CLI, the profile
+            // following the charger. Tell the open page when they do.
+            match client.fetch_settings() {
+                Ok(settings) => {
+                    if known_settings.as_ref() != Some(&settings) {
+                        known_settings = Some(settings);
+                        let _ = app.emit("settings-changed", ());
+                    }
+                }
+                Err(e) => tracing::debug!("settings not read: {e:#}"),
             }
 
             wait(&state, interval).await;

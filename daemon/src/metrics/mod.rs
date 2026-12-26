@@ -24,7 +24,7 @@ const MIN_TICK: Duration = Duration::from_secs(1);
 /// A few missed client polls in a row before we call it gone
 const LEASE: Duration = Duration::from_secs(15);
 
-pub static METRICS: Mutex<Metrics> = Mutex::new(Metrics { last: None });
+pub static METRICS: Mutex<Metrics> = Mutex::new(Metrics { last: None, fan_boost_left_s: None });
 
 /// Fastest pace any live client asked for, and until when that lease holds
 static LIVE: Mutex<Option<(Duration, Instant)>> = Mutex::new(None);
@@ -104,6 +104,8 @@ fn run() {
             }
             Err(e) => log::debug!("Metrics tick skipped: {e}"),
         }
+        crate::handlers::adopt_hardware_state(ec);
+
         // Not on every tick: at a live pace that would be a few extra EC reads
         // every second or three, for a condition that changes over minutes
         if last_reconcile.is_none_or(|t| t.elapsed() >= PASSIVE_TICK) {

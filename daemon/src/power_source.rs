@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use lecoo_types::{ec_types::PowerProfile, settings::CurrentSettings};
 
 use crate::ec::{self, EcDevice};
-use crate::handlers::{self, DaemonState};
+use crate::handlers;
 
 static LAST_AC: Mutex<Option<bool>> = Mutex::new(None);
 
@@ -58,7 +58,7 @@ fn apply(ec: &EcDevice, ac: bool) {
         Ok(_) => {
             log::info!("{} power, profile {profile}", if ac { "AC" } else { "Battery" });
             state.power_profile = profile;
-            let _ = state.save();
+            handlers::persist(&state);
         }
         Err(e) => log::warn!("Profile for the power source not applied: {e}"),
     }

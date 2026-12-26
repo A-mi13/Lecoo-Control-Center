@@ -5,7 +5,7 @@
 //! so a restarted daemon comes up with the user's own mode.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use lecoo_types::ec_types::{FanIndex, FanMode};
@@ -23,13 +23,13 @@ const RESTORE_ATTEMPTS: u32 = 5;
 #[derive(Default)]
 struct Boost {
     last:    u32,
-    running: Option<u32>,
+    running: Option<(u32, Instant)>,
 }
 
 impl Boost {
-    fn start(&mut self) -> u32 {
+    fn start(&mut self, until: Instant) -> u32 {
         self.last = self.last.wrapping_add(1);
-        self.running = Some(self.last);
+        self.running = Some((self.last, until));
         self.last
     }
 
@@ -40,7 +40,7 @@ impl Boost {
 
     /// True if `id` is still the one running, which ends it
     fn expire(&mut self, id: u32) -> bool {
-        if self.running != Some(id) {
+        if self.running.is_none_or(|(running, _)| running != id) {
             return false;
         }
         self.running = None;
@@ -60,7 +60,8 @@ pub fn run(ec: &'static EcDevice, seconds: u16) -> Result<()> {
         return if cancel() { apply_saved(ec) } else { Ok(()) };
     }
 
-    let id = boost().start();
+    let duration = Duration::from_secs(seconds.min(MAX_SECONDS) as u64);
+    let id = boost().start(Instant::now() + duration);
     for fan in FANS.into_iter().filter(|f| ec.profile.fan(*f).is_some()) {
         if let Err(e) = ec::apply_fan_mode(ec, &fan, &FanMode::Turbo) {
             cancel();
@@ -69,7 +70,6 @@ pub fn run(ec: &'static EcDevice, seconds: u16) -> Result<()> {
         }
     }
 
-    let duration = Duration::from_secs(seconds.min(MAX_SECONDS) as u64);
     let timer = std::thread::Builder::new().name("fan-boost".into()).spawn(move || {
         std::thread::sleep(duration);
         if !boost().expire(id) {
@@ -89,6 +89,12 @@ pub fn run(ec: &'static EcDevice, seconds: u16) -> Result<()> {
         return Err(e.into());
     }
     Ok(())
+}
+
+/// None if there is no boost, rounded up so that it never shows 0 while running
+pub fn seconds_left() -> Option<u16> {
+    let (_, until) = boost().running?;
+    Some(until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u16)
 }
 
 /// Forgets the running boost without touching the fans, the caller sets them.
@@ -114,11 +120,12 @@ pub fn apply_saved(ec: &EcDevice) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::Boost;
+    use std::time::Instant;
 
     #[test]
     fn a_boost_expires_once() {
         let mut b = Boost::default();
-        let id = b.start();
+        let id = b.start(Instant::now());
         assert!(b.expire(id));
         assert!(!b.expire(id));
         assert!(!b.cancel());
@@ -128,8 +135,8 @@ mod tests {
     #[test]
     fn a_restarted_boost_ignores_the_old_timer() {
         let mut b = Boost::default();
-        let first = b.start();
-        let second = b.start();
+        let first = b.start(Instant::now());
+        let second = b.start(Instant::now());
         assert!(!b.expire(first));
         assert!(b.expire(second));
     }
@@ -138,7 +145,7 @@ mod tests {
     #[test]
     fn a_cancelled_boost_does_not_restore_anything() {
         let mut b = Boost::default();
-        let id = b.start();
+        let id = b.start(Instant::now());
         assert!(b.cancel());
         assert!(!b.expire(id));
     }

@@ -41,6 +41,8 @@ export interface TelemetrySample {
   charge: ChargeState;
   /** null when Windows couldn't tell us — fall back to "unknown". */
   acConnected: boolean | null;
+  /** Seconds until the daemon ends a running fan boost, null without one. */
+  fanBoostLeftS: number | null;
   timestampMs: number;
 }
 

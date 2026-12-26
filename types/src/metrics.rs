@@ -15,6 +15,9 @@ pub struct Sample {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Metrics {
     /// None until the first tick
-    pub last: Option<Sample>,
+    pub last:              Option<Sample>,
+    /// Seconds until a running fan boost ends. None = no boost
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fan_boost_left_s: Option<u16>,
     // todo: histograms from gui/slint
 }

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { useBoostStore } from '@/stores/boost';
 import { useTelemetryStore, type TelemetrySample } from '@/stores/telemetry';
 
 export function useTelemetrySubscription() {
@@ -17,6 +18,7 @@ export function useTelemetrySubscription() {
 
     const unlistenPromise = listen<TelemetrySample>('telemetry', (e) => {
       push(e.payload);
+      useBoostStore.getState().sync(e.payload.fanBoostLeftS);
     });
 
     return () => {

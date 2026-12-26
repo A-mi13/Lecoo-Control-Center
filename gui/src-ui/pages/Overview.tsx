@@ -50,10 +50,14 @@ export default function Overview() {
   const cpuFanSpark = useMemo(() => spark.map((s) => s.cpuFanRpm), [spark]);
   const gpuFanSpark = useMemo(() => spark.map((s) => s.gpuFanRpm), [spark]);
 
-  const ageSec = useMemo(() => {
-    if (!latest) return null;
-    return Math.max(0, Math.floor((Date.now() - latest.timestampMs) / 1000));
-  }, [latest]);
+  // Ticks on its own: computed from `latest` alone it was always 0, and stayed
+  // 0 when samples stopped coming.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const ageSec = latest ? Math.max(0, Math.floor((now - latest.timestampMs) / 1000)) : null;
 
   return (
     <div className="flex flex-col gap-5">

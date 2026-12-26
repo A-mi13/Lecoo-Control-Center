@@ -128,8 +128,16 @@ pub fn set_fan_mode(fan: FanArg, mode: FanModeArg) -> Result<(), String> {
 /// Fans at maximum for a while. The daemon runs the timer and caps it, so the
 /// fans come back down even if this app is gone by then. 0 ends it early.
 #[tauri::command(async)]
-pub fn boost_fans(seconds: u16) -> Result<(), String> {
-    send_one(IpcRequest::BoostFans { seconds })
+pub fn boost_fans(seconds: u16, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let result = send_one(IpcRequest::BoostFans { seconds });
+    poll_now(&state);
+    result
+}
+
+/// The page confirms these changes from telemetry, don't make it wait for the
+/// next regular sample.
+fn poll_now(state: &AppState) {
+    state.reconnect_signal.notify_one();
 }
 
 /// Outcome of a charge-intent apply. `Precondition` is not an error: the daemon
@@ -146,22 +154,28 @@ pub enum ApplyOutcome {
 /// `Capabilities.chargePresets[].key`. The GUI never invents an intent — an
 /// unknown key is rejected instead of being mapped to a default.
 #[tauri::command(async)]
-pub fn set_charge_intent(key: String) -> Result<ApplyOutcome, String> {
+pub fn set_charge_intent(key: String, state: State<'_, Arc<AppState>>) -> Result<ApplyOutcome, String> {
     let intent = crate::ipc_client::intent_from_key(&key)
         .ok_or_else(|| format!("unknown charge intent key: {key}"))?;
 
-    apply_charge(intent)
+    apply_charge(intent, &state)
 }
 
 /// A user-defined range. The daemon checks it against the board's own bounds
 /// and rejects it on boards whose thresholds are fixed in firmware.
 #[tauri::command(async)]
-pub fn set_charge_range(min: u8, max: u8) -> Result<ApplyOutcome, String> {
-    apply_charge(ChargeIntent::Preserve(Some(ChargeRange { min, max })))
+pub fn set_charge_range(
+    min: u8,
+    max: u8,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ApplyOutcome, String> {
+    apply_charge(ChargeIntent::Preserve(Some(ChargeRange { min, max })), &state)
 }
 
-fn apply_charge(intent: ChargeIntent) -> Result<ApplyOutcome, String> {
-    match ask(IpcRequest::SetChargeIntent(intent))? {
+fn apply_charge(intent: ChargeIntent, state: &AppState) -> Result<ApplyOutcome, String> {
+    let response = ask(IpcRequest::SetChargeIntent(intent))?;
+    poll_now(state);
+    match response {
         IpcResponse::Success => Ok(ApplyOutcome::Applied),
         IpcResponse::Error(e) if e.code == ErrorCode::Precondition => {
             Ok(ApplyOutcome::Pending { reason: describe_error(&e) })

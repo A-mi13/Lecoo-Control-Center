@@ -70,7 +70,7 @@ fn process_ipc_connection(mut conn: DaemonWorker) {
                         // Save state on connection reset
 
                         if let Some(state) = STATE.get().and_then(|m| m.lock().ok()) {
-                            let _ = state.save();
+                            handlers::persist(&state);
                         } else {
                             log::warn!("Could not acquire lock to save state on connection reset");
                         }
@@ -87,10 +87,9 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
     let ec = EC.get().expect("impossible crash");
 
     let read_and_save_state = |ec: &ec::EcDevice| {
-        if let Ok(mut state) = handlers::get_state() {
-            let _ = ec::read_keyboard_backlight(ec).map(|kbd| state.keyboard_backlight = kbd);
-            let _ = ec::read_power_profile(ec).map(|profile| state.power_profile = profile);
-            let _ = state.save();
+        handlers::adopt_hardware_state(ec);
+        if let Ok(state) = handlers::get_state() {
+            handlers::persist(&state);
         } else {
             log::error!("Incomplete state save on event");
         }

@@ -6,7 +6,7 @@ use lecoo_types::ec_types::{BatteryInfo, ChargeIntent, ChargeRange};
 use lecoo_types::metrics::Sample;
 
 use crate::power_status;
-use crate::state::{BatteryView, CapabilitiesView, ChargeState, Telemetry};
+use crate::state::{BatteryView, CapabilitiesView, ChargeState, SettingsView, Telemetry};
 
 /// The gauge moves slowly and costs 15 EC reads, more than the rest of a tick
 /// put together, so it is only sampled now and then.
@@ -105,8 +105,8 @@ impl IpcClient {
     /// Pull a single telemetry sample. `interval` is how often the caller
     /// polls: the daemon matches its own sampling pace to it.
     pub fn fetch_telemetry(&mut self, interval: Duration, has_gauge: bool) -> Result<Telemetry> {
-        let sample = match self.query(&metrics_request(interval))? {
-            IpcResponse::Metrics(m) => m.last,
+        let (sample, fan_boost_left_s) = match self.query(&metrics_request(interval))? {
+            IpcResponse::Metrics(m) => (m.last, m.fan_boost_left_s),
             other => return Err(anyhow!("unexpected response to GetMetrics: {other:?}")),
         };
         let (cpu_temp, sys_temp, cpu_fan, gpu_fan) = match sample {
@@ -149,6 +149,7 @@ impl IpcClient {
             battery: battery.map(|b| BatteryView::new(&b, charge.limit_max)),
             charge,
             ac_connected: power_status::ac_connected(),
+            fan_boost_left_s,
             timestamp_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as u64)
@@ -162,6 +163,14 @@ impl IpcClient {
         match self.query(&IpcRequest::GetMetrics { live: None, since: None })? {
             IpcResponse::Metrics(m) => Ok(m.last),
             other => Err(anyhow!("unexpected response to GetMetrics: {other:?}")),
+        }
+    }
+
+    /// What the daemon has stored. Answered from its memory, the EC isn't involved.
+    pub fn fetch_settings(&mut self) -> Result<SettingsView> {
+        match self.query(&IpcRequest::DaemonCommand(ipc::DaemonCommand::GetSettings))? {
+            IpcResponse::Settings(s) => Ok(SettingsView::from(s.as_ref())),
+            other => Err(anyhow!("unexpected response to GetSettings: {other:?}")),
         }
     }
 

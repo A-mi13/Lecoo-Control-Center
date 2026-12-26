@@ -97,6 +97,8 @@ export default function Settings() {
       await invoke('set_autostart', { enable });
     } catch (e) {
       console.error('set_autostart failed', e);
+      setSetting('launchAtStartup', !enable);
+      flashToast(String(e));
     }
   }
 
