@@ -1,22 +1,25 @@
 use std::io::{self, Write};
 
 use anyhow::Result;
-use ipc::{
-    Capabilities, DaemonCommand, DaemonResponse, FanIndex, IpcClient, IpcRequest,
-    IpcResponse, ChargeIntent, FanMode
-};
+use ipc::{DaemonCommand, IpcClient, IpcRequest, IpcResponse};
+use lecoo_types::caps::Capabilities;
+use lecoo_types::ec_types::{ChargeIntent, FanIndex, FanMode};
 
+mod battery;
+mod defs;
 mod help;
+mod hwtest;
 mod parser;
+mod raw;
 
-use parser::{CliCommand, DaemonSubcommand, FanTarget};
+use defs::FanTarget;
+use parser::{CliCommand, DaemonSubcommand};
 
 rust_i18n::i18n!("locales", fallback = "en");
 use rust_i18n::t;
 
-
 fn fetch_capabilities(client: &mut IpcClient) -> Option<Capabilities> {
-    match client.request::<IpcRequest, IpcResponse>(&IpcRequest::GetCapabilities) {
+    match client.request(&IpcRequest::DaemonCommand(DaemonCommand::GetCapabilities)) {
         Ok(IpcResponse::Capabilities(caps)) => Some(*caps),
         _ => None,
     }
@@ -27,13 +30,19 @@ fn main() -> Result<()> {
         rust_i18n::set_locale(&sys_locale);
     }
 
-    let mut client = IpcClient::connect().ok();
-    let caps = client.as_mut().and_then(fetch_capabilities);
+    let mut client_res = IpcClient::connect();
+    let caps = client_res.as_mut().ok().and_then(fetch_capabilities);
 
     let command = match parser::parse_args(caps.as_ref()) {
         Ok(cmd) => cmd,
         Err(e) => {
-            eprintln!("{}{}error:{} {}", help::err_bold(), help::err_bold_red(), help::err_reset(), e.message);
+            eprintln!(
+                "{}{}error:{} {}",
+                help::err_bold(),
+                help::err_bold_red(),
+                help::err_reset(),
+                e.message
+            );
             eprintln!();
             eprintln!("{}", help::get_usage(e.command.as_deref(), true));
             eprintln!();
@@ -55,7 +64,23 @@ fn main() -> Result<()> {
         _ => {}
     }
 
-    let mut client = client.ok_or_else(|| anyhow::anyhow!("{}", t!("err_daemon_connection")))?;
+    let mut client = match client_res {
+        Ok(c) => c,
+        Err(e) => anyhow::bail!("{} ({})", t!("err_daemon_connection"), e),
+    };
+
+    if matches!(command, CliCommand::HwTest) {
+        return hwtest::run(&mut client);
+    }
+    if let CliCommand::Read { addr, count } = command {
+        return raw::dump(&mut client, addr, count);
+    }
+    if matches!(command, CliCommand::Battery) {
+        return battery::run(&mut client);
+    }
+    if matches!(command, CliCommand::Daemon(DaemonSubcommand::OverheatStatus)) {
+        return print_overheat_status(&mut client);
+    }
 
     let request = match command {
         CliCommand::Info => IpcRequest::GetSystemState,
@@ -66,13 +91,29 @@ fn main() -> Result<()> {
             let update_rate = (rate.unwrap_or(1.0) * 1000.0) as u64;
             println!("{}", t!("msg_monitoring_start", rate = update_rate));
             loop {
-                let IpcResponse::Temp(cpu, system) = client.request(&IpcRequest::GetTemperatures)? else { unreachable!() };
-                let IpcResponse::FanRPM(cpu_fan, gpu_fan) = client.request(&IpcRequest::GetFansRPM)? else { unreachable!() };
+                // asks the daemon to sample at our --rate while we watch, it won't go below 1 s
+                let live = Some(update_rate.min(u16::MAX as u64) as u16);
+                let req = IpcRequest::GetMetrics { live, since: None };
+                let last = match client.request(&req)? {
+                    IpcResponse::Metrics(m) => m.last,
+                    IpcResponse::Error(err) => exit_with_error(err),
+                    other => anyhow::bail!("Unexpected response: {other:?}"),
+                };
 
-                print!("\r{}      ", t!("msg_monitoring_loop",
-                    cpu = cpu, sys = system, cpu_f = cpu_fan, gpu_f = gpu_fan
-                ));
-                io::stdout().flush().unwrap();
+                // None only right after the daemon starts, before its first tick
+                if let Some(s) = last {
+                    print!(
+                        "\r{}      ",
+                        t!(
+                            "msg_monitoring_loop",
+                            cpu = s.cpu_c,
+                            sys = s.sys_c,
+                            cpu_f = s.cpu_fan_rpm,
+                            gpu_f = s.gpu_fan_rpm
+                        )
+                    );
+                    io::stdout().flush().unwrap();
+                }
                 std::thread::sleep(std::time::Duration::from_millis(update_rate));
             }
         }
@@ -90,11 +131,12 @@ fn main() -> Result<()> {
                 FanTarget::Cpu => IpcRequest::SetFanMode { fan: FanIndex::Cpu, mode },
                 FanTarget::Gpu => IpcRequest::SetFanMode { fan: FanIndex::Gpu, mode },
                 FanTarget::Both => {
-                    let _: IpcResponse = client.request(&IpcRequest::SetFanMode { fan: FanIndex::Cpu, mode })?;
+                    let _: IpcResponse =
+                        client.request(&IpcRequest::SetFanMode { fan: FanIndex::Cpu, mode })?;
                     IpcRequest::SetFanMode { fan: FanIndex::Gpu, mode }
                 }
             }
-        },
+        }
 
         CliCommand::Charge { intent } => match intent {
             Some(i) => IpcRequest::SetChargeIntent(i),
@@ -107,18 +149,32 @@ fn main() -> Result<()> {
         },
 
         CliCommand::Led { mode } => IpcRequest::SetLedMode(mode),
+        CliCommand::LedFlash { effect, duration_ms } => IpcRequest::FlashLed { effect, duration_ms },
+        CliCommand::LedSleep { mode } => IpcRequest::DaemonCommand(DaemonCommand::SetLedOnSleep(mode)),
 
         CliCommand::Daemon(sub) => match sub {
-            DaemonSubcommand::TelemetryEnable => IpcRequest::DaemonCommand(DaemonCommand::ActivateTelemetry(true)),
-            DaemonSubcommand::TelemetryDisable => IpcRequest::DaemonCommand(DaemonCommand::ActivateTelemetry(false)),
+            DaemonSubcommand::TelemetryEnable => {
+                IpcRequest::DaemonCommand(DaemonCommand::ActivateTelemetry(true))
+            }
+            DaemonSubcommand::TelemetryDisable => {
+                IpcRequest::DaemonCommand(DaemonCommand::ActivateTelemetry(false))
+            }
             DaemonSubcommand::TelemetryId => IpcRequest::DaemonCommand(DaemonCommand::GetTelemetryId),
             DaemonSubcommand::SettingsReset => IpcRequest::DaemonCommand(DaemonCommand::RestoreDefaults),
             DaemonSubcommand::SettingsRead => IpcRequest::DaemonCommand(DaemonCommand::GetSettings),
             DaemonSubcommand::SettingsApply => IpcRequest::DaemonCommand(DaemonCommand::ApplySettings),
+            DaemonSubcommand::Overheat(c) => IpcRequest::DaemonCommand(DaemonCommand::SetOverheatAlert(c)),
+            DaemonSubcommand::OverheatStatus => unreachable!(),
             DaemonSubcommand::Version => IpcRequest::GetSystemState,
         },
 
-        CliCommand::Help { .. } | CliCommand::Version => unreachable!(),
+        CliCommand::Write { addr, val } => IpcRequest::DaemonCommand(DaemonCommand::Write(addr, val)),
+
+        CliCommand::Help { .. }
+        | CliCommand::Version
+        | CliCommand::HwTest
+        | CliCommand::Read { .. }
+        | CliCommand::Battery => unreachable!(),
     };
 
     let res: IpcResponse = client.request(&request)?;
@@ -126,15 +182,18 @@ fn main() -> Result<()> {
     match res {
         IpcResponse::Success => println!("{}", t!("msg_success")),
 
-        IpcResponse::SystemInfo(chip, rev, offset, ver) => {
-            println!("{}", t!("resp_sys_info", chip = chip, rev = rev, offset = offset : {:04X}, ver = ver));
+        IpcResponse::SystemInfo(info) => {
+            println!(
+                "{}",
+                t!("resp_sys_info", chip = info.chip, rev = info.revision, offset = info.hram_offset : {:04X}, ver = info.daemon_version)
+            );
         }
 
-        IpcResponse::FanRPM(cpu, gpu) => {
+        IpcResponse::FanRpm { cpu, gpu } => {
             println!("{}", t!("resp_fans_rpm", cpu = cpu, gpu = gpu));
         }
 
-        IpcResponse::Temp(cpu, sys) => {
+        IpcResponse::Temps { cpu_c: cpu, sys_c: sys } => {
             println!("{}", t!("resp_temps", cpu = cpu, sys = sys));
         }
 
@@ -142,7 +201,7 @@ fn main() -> Result<()> {
             println!("{}", t!("resp_kbd_backlight", lvl = lvl));
         }
 
-        IpcResponse::ChargeLimit(min, max, cur) => {
+        IpcResponse::ChargeLimit { min, max, current: cur } => {
             println!("{}", t!("resp_charge_title"));
             if min == 0 && max == 0 {
                 println!("{}", t!("resp_charge_full"));
@@ -156,7 +215,9 @@ fn main() -> Result<()> {
             let format_intent = |intent: &ChargeIntent| -> String {
                 match intent {
                     ChargeIntent::Full => t!("resp_charge_intent_full").to_string(),
-                    ChargeIntent::Preserve(Some(range)) => t!("resp_charge_intent_preserve", min = range.min, max = range.max).to_string(),
+                    ChargeIntent::Preserve(Some(range)) => {
+                        t!("resp_charge_intent_preserve", min = range.min, max = range.max).to_string()
+                    }
                     ChargeIntent::Preserve(None) => t!("resp_charge_intent_preserve_auto").to_string(),
                     ChargeIntent::Freeze => t!("resp_charge_intent_freeze").to_string(),
                 }
@@ -178,31 +239,55 @@ fn main() -> Result<()> {
 
         IpcResponse::Capabilities(c) => println!("{:#?}", c),
 
+        // `read` and `battery` send their own requests and print the answers themselves
+        // nothing in the CLI asks for Metrics yet
+        IpcResponse::Byte(_) | IpcResponse::BatteryInfo(_) | IpcResponse::Metrics(_) => unreachable!(),
+
         IpcResponse::TelemetryDisabledInfo => {
             println!("{}", t!("resp_telemetry_disabled"));
         }
 
-        IpcResponse::Error(msg) => {
-            eprintln!("{}{}{}", help::err_red(), t!("msg_error", msg = msg), help::err_reset());
-            std::process::exit(1);
-        }
+        IpcResponse::Error(err) => exit_with_error(err),
 
-        IpcResponse::Precondition(reason) => {
-            println!("{}", t!("msg_precondition", reason = reason));
-        }
+        IpcResponse::Settings(s) => println!("{:#?}", s),
 
-        IpcResponse::Unsupported(info) => {
-            println!("{}", t!("msg_unsupported_title", board = info.board));
-            println!("{}", t!("msg_unsupported_hint"));
+        IpcResponse::TelemetryId(id) => {
+            println!("{}", t!("resp_telemetry_id", id = id : {:016X}));
         }
-
-        IpcResponse::DaemonResponse(dr) => match dr {
-            DaemonResponse::Settings(s) => println!("{:#?}", s),
-            DaemonResponse::TelemetryId(id) => {
-                println!("{}", t!("resp_telemetry_id", id = id : {:016X}));
-            }
-        },
     }
 
     Ok(())
+}
+
+/// The threshold lives in the daemon settings, no dedicated request for it
+fn print_overheat_status(client: &mut IpcClient) -> Result<()> {
+    match client.request(&IpcRequest::DaemonCommand(DaemonCommand::GetSettings))? {
+        IpcResponse::Settings(s) => match s.overheat_alert_c {
+            Some(c) => println!("{}", t!("resp_overheat_on", c = c)),
+            None => println!("{}", t!("resp_overheat_off")),
+        },
+        IpcResponse::Error(err) => exit_with_error(err),
+        other => anyhow::bail!("Unexpected response: {other:?}"),
+    }
+    Ok(())
+}
+
+// --dump-profile only reads, so it's fine on any board
+// No --profile = the daemon serves Unsupported forever and never gets to the dump
+// N155A is just the reference map, the raw addresses and values are what we need
+#[cfg(windows)]
+const DUMP_CMD: &str = "lecoo-ec-daemon.exe --profile N155A --dump-profile";
+#[cfg(not(windows))]
+const DUMP_CMD: &str = "sudo lecoo-ec-daemon --profile N155A --dump-profile";
+
+pub(crate) fn exit_with_error(err: ipc::IpcError) -> ! {
+    if let Some(info) = err.unsupported {
+        println!("{}", t!("msg_unsupported_title", board = info.board));
+        println!("{}", t!("msg_unsupported_hint", cmd = DUMP_CMD));
+    } else if err.code == ipc::ErrorCode::Precondition {
+        println!("{}", t!("msg_precondition", reason = err.message));
+    } else {
+        eprintln!("{}{}{}", help::err_red(), t!("msg_error", msg = err.message), help::err_reset());
+    }
+    std::process::exit(1);
 }

@@ -8,7 +8,9 @@ license.workspace = true
 edition = "2024"
 
 [dependencies]
-bincode = "2.0"
+serde.workspace = true
+serde_json.workspace = true
+lecoo-types.workspace = true
 interprocess = "2.4"
 
 [target.'cfg(windows)'.dependencies]

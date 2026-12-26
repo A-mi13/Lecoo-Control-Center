@@ -1,6 +1,6 @@
-use anyhow::{Result, bail};
-use ipc::{FanIndex, FanMode};
 use super::EcDevice;
+use anyhow::{Result, bail};
+use lecoo_types::ec_types::{FanIndex, FanMode};
 
 pub fn apply_fan_mode(ec: &EcDevice, fan: &FanIndex, mode: &FanMode) -> Result<()> {
     let Some(spec) = ec.profile.fan(*fan) else {

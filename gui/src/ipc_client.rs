@@ -1,9 +1,15 @@
+use std::time::{Duration, Instant};
+
 use anyhow::{Context, Result, anyhow};
-use bincode::{Decode, Encode};
-use ipc::{ChargeIntent, IpcRequest, IpcResponse};
+use ipc::{ErrorCode, IpcError, IpcRequest, IpcResponse};
+use lecoo_types::ec_types::{BatteryInfo, ChargeIntent, ChargeRange};
 
 use crate::power_status;
-use crate::state::{CapabilitiesView, ChargeState, Telemetry};
+use crate::state::{BatteryView, CapabilitiesView, ChargeState, Telemetry};
+
+/// The gauge moves slowly and costs about 14 EC reads, so it isn't sampled on
+/// every tick.
+const BATTERY_REFRESH: Duration = Duration::from_secs(10);
 
 /// Stable string key for an intent, used to match the daemon's reported state
 /// against the preset list it advertised. Ranges are encoded so two different
@@ -27,7 +33,7 @@ pub fn intent_from_key(key: &str) -> Option<ChargeIntent> {
         other => {
             let range = other.strip_prefix("preserve:")?;
             let (min, max) = range.split_once('-')?;
-            Some(ChargeIntent::Preserve(Some(ipc::ChargeRange {
+            Some(ChargeIntent::Preserve(Some(ChargeRange {
                 min: min.parse().ok()?,
                 max: max.parse().ok()?,
             })))
@@ -35,53 +41,83 @@ pub fn intent_from_key(key: &str) -> Option<ChargeIntent> {
     }
 }
 
+/// The daemon leaves `message` empty for the codes that explain themselves.
+pub fn describe_error(e: &IpcError) -> String {
+    if !e.message.is_empty() {
+        return e.message.clone();
+    }
+    match e.code {
+        ErrorCode::UnsupportedHardware => match &e.unsupported {
+            Some(info) => match &info.chip {
+                Some(chip) => format!("unsupported board {} (chip {chip})", info.board),
+                None => format!("unsupported board {}", info.board),
+            },
+            None => "not supported on this board".into(),
+        },
+        ErrorCode::UnsupportedRequest => {
+            "the daemon does not know this request, update it to match the GUI".into()
+        }
+        ErrorCode::Precondition => "a precondition is not met".into(),
+        ErrorCode::Internal => "internal daemon error".into(),
+    }
+}
+
+/// Why capability discovery failed. An unsupported board is a final answer,
+/// not a connection problem, so the poller must not treat it like one.
+pub enum DiscoveryError {
+    Unsupported { board: String, chip: Option<String> },
+    Other(anyhow::Error),
+}
+
 pub struct IpcClient {
     inner: ipc::IpcClient,
-    pub daemon_version: (u8, u8),
+    battery: Option<(Instant, BatteryInfo)>,
 }
 
 impl IpcClient {
     pub fn connect() -> Result<Self> {
+        // `{:#}` at the call sites keeps the cause: the overlay looks for
+        // "mismatch" in it to tell an outdated daemon from a stopped one.
         let inner = ipc::IpcClient::connect().context("daemon not reachable")?;
-        let daemon_version = inner.daemon_version;
-        Ok(Self {
-            inner,
-            daemon_version,
-        })
+        Ok(Self { inner, battery: None })
     }
 
-    pub fn request<Req, Res>(&mut self, req: &Req) -> Result<Res>
-    where
-        Req: Encode,
-        Res: Decode<()>,
-    {
+    pub fn request(&mut self, req: &IpcRequest) -> Result<IpcResponse> {
         self.inner.request(req).context("ipc request failed")
     }
 
-    /// Pull a single telemetry sample: temperatures, fan RPMs, battery
-    /// state, and AC adapter status.
-    pub fn fetch_telemetry(&mut self) -> Result<Telemetry> {
-        let temps: IpcResponse = self.request(&IpcRequest::GetTemperatures)?;
-        let (cpu_temp, sys_temp) = match temps {
-            IpcResponse::Temp(c, s) => (c, s),
-            IpcResponse::Error(e) => return Err(anyhow!("daemon error (temps): {e}")),
-            other => return Err(anyhow!("unexpected response to GetTemperatures: {other:?}")),
+    /// Like [`Self::request`], but an error reply becomes an `Err`.
+    fn query(&mut self, req: &IpcRequest) -> Result<IpcResponse> {
+        match self.request(req)? {
+            IpcResponse::Error(e) => Err(anyhow!("{}", describe_error(&e))),
+            other => Ok(other),
+        }
+    }
+
+    /// Tells the daemon somebody is watching, which wakes its metrics thread.
+    /// It only samples once a minute otherwise, so without this the first
+    /// numbers on screen could be that old.
+    pub fn wake_metrics(&mut self, interval: Duration) -> Result<()> {
+        self.query(&metrics_request(interval)).map(|_| ())
+    }
+
+    /// Pull a single telemetry sample. `interval` is how often the caller
+    /// polls: the daemon matches its own sampling pace to it.
+    pub fn fetch_telemetry(&mut self, interval: Duration, has_gauge: bool) -> Result<Telemetry> {
+        let sample = match self.query(&metrics_request(interval))? {
+            IpcResponse::Metrics(m) => m.last,
+            other => return Err(anyhow!("unexpected response to GetMetrics: {other:?}")),
+        };
+        let (cpu_temp, sys_temp, cpu_fan, gpu_fan) = match sample {
+            Some(s) => (s.cpu_c, s.sys_c, s.cpu_fan_rpm, s.gpu_fan_rpm),
+            // The daemon has just started and hasn't ticked yet
+            None => self.read_sensors()?,
         };
 
-        let fans: IpcResponse = self.request(&IpcRequest::GetFansRPM)?;
-        let (cpu_fan, gpu_fan) = match fans {
-            IpcResponse::FanRPM(c, g) => (c, g),
-            IpcResponse::Error(e) => return Err(anyhow!("daemon error (fans): {e}")),
-            other => return Err(anyhow!("unexpected response to GetFansRPM: {other:?}")),
-        };
-
-        // ChargeStatus carries the desired/effective intent, the SoC, and the
-        // resolved thresholds in one round-trip. `pending` is the daemon's own
-        // explanation for why an intent isn't in force yet (e.g. "needs AC"),
-        // so the UI can show it verbatim instead of guessing.
-        let battery: IpcResponse = self.request(&IpcRequest::GetChargeStatus)?;
-        let (charge, battery_percent) = match battery {
-            IpcResponse::ChargeStatus(st) => {
+        // `pending` is the daemon's own explanation for why an intent isn't in
+        // force yet (e.g. "needs AC"), so the UI can show it verbatim.
+        let (charge, battery_percent) = match self.query(&IpcRequest::GetChargeStatus) {
+            Ok(IpcResponse::ChargeStatus(st)) => {
                 let (min, max) = st.thresholds.unwrap_or((0, 0));
                 (
                     ChargeState {
@@ -94,15 +130,14 @@ impl IpcClient {
                     st.soc,
                 )
             }
-            IpcResponse::Error(e) => {
-                tracing::warn!("daemon error (battery): {e}");
-                (ChargeState::default(), 0)
-            }
-            other => {
-                tracing::warn!("unexpected response to GetChargeStatus: {other:?}");
+            Ok(other) => return Err(anyhow!("unexpected response to GetChargeStatus: {other:?}")),
+            Err(e) => {
+                tracing::warn!("charge status unavailable: {e:#}");
                 (ChargeState::default(), 0)
             }
         };
+
+        let battery = if has_gauge { self.battery_info() } else { None };
 
         Ok(Telemetry {
             cpu_temp_c: cpu_temp as f32,
@@ -110,6 +145,7 @@ impl IpcClient {
             cpu_fan_rpm: cpu_fan as u32,
             gpu_fan_rpm: gpu_fan as u32,
             battery_percent,
+            battery: battery.map(|b| BatteryView::new(&b, charge.limit_max)),
             charge,
             ac_connected: power_status::ac_connected(),
             timestamp_ms: std::time::SystemTime::now()
@@ -119,38 +155,106 @@ impl IpcClient {
         })
     }
 
+    fn read_sensors(&mut self) -> Result<(u8, u8, u16, u16)> {
+        let (cpu_c, sys_c) = match self.query(&IpcRequest::GetTemperatures)? {
+            IpcResponse::Temps { cpu_c, sys_c } => (cpu_c, sys_c),
+            other => return Err(anyhow!("unexpected response to GetTemperatures: {other:?}")),
+        };
+        match self.query(&IpcRequest::GetFansRPM)? {
+            IpcResponse::FanRpm { cpu, gpu } => Ok((cpu_c, sys_c, cpu, gpu)),
+            other => Err(anyhow!("unexpected response to GetFansRPM: {other:?}")),
+        }
+    }
+
+    /// Never fails the whole tick: the gauge is a nice-to-have next to the
+    /// temperatures.
+    fn battery_info(&mut self) -> Option<BatteryInfo> {
+        if let Some((at, info)) = &self.battery
+            && at.elapsed() < BATTERY_REFRESH
+        {
+            return Some(*info);
+        }
+        match self.query(&IpcRequest::GetBatteryInfo) {
+            Ok(IpcResponse::BatteryInfo(info)) => {
+                self.battery = Some((Instant::now(), info));
+                Some(info)
+            }
+            Ok(other) => {
+                tracing::warn!("unexpected response to GetBatteryInfo: {other:?}");
+                None
+            }
+            Err(e) => {
+                tracing::warn!("battery info unavailable: {e:#}");
+                None
+            }
+        }
+    }
+
     /// Ask the daemon what this board can actually do. Queried once per
     /// connection — the answer is static for a given board and daemon build.
-    pub fn fetch_capabilities(&mut self) -> Result<CapabilitiesView> {
-        let resp: IpcResponse = self.request(&IpcRequest::GetCapabilities)?;
-        match resp {
+    pub fn fetch_capabilities(&mut self) -> Result<CapabilitiesView, DiscoveryError> {
+        let req = IpcRequest::DaemonCommand(ipc::DaemonCommand::GetCapabilities);
+        match self.request(&req).map_err(DiscoveryError::Other)? {
             IpcResponse::Capabilities(caps) => Ok(CapabilitiesView::from(caps.as_ref())),
-            IpcResponse::Unsupported(info) => Err(anyhow!(
-                "unsupported board {}{}",
-                info.board,
-                info.chip
-                    .map(|c| format!(" (chip {c})"))
-                    .unwrap_or_default()
-            )),
-            IpcResponse::Error(e) => Err(anyhow!("daemon error (capabilities): {e}")),
-            other => Err(anyhow!("unexpected response to GetCapabilities: {other:?}")),
+            IpcResponse::Error(IpcError { unsupported: Some(info), .. }) => {
+                Err(DiscoveryError::Unsupported { board: info.board, chip: info.chip })
+            }
+            IpcResponse::Error(e) => Err(DiscoveryError::Other(anyhow!("{}", describe_error(&e)))),
+            other => Err(DiscoveryError::Other(anyhow!(
+                "unexpected response to GetCapabilities: {other:?}"
+            ))),
         }
+    }
+}
+
+fn metrics_request(interval: Duration) -> IpcRequest {
+    IpcRequest::GetMetrics {
+        live: Some(interval.as_millis().min(u16::MAX as u128) as u16),
+        since: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lecoo_types::caps::UnsupportedInfo;
 
     #[test]
-    fn returns_error_when_daemon_not_running() {
-        // This test assumes the daemon's named pipe is not present in CI.
-        // If it ever is, the test will simply pass through (connect succeeds);
-        // the assertion is that we never panic.
-        let result = IpcClient::connect();
-        if let Ok(c) = result {
-            // Live daemon detected (developer machine). Just sanity-check the version tuple.
-            assert!(c.daemon_version.0 > 0 || c.daemon_version.1 > 0);
+    fn intent_keys_round_trip() {
+        for intent in [
+            ChargeIntent::Full,
+            ChargeIntent::Freeze,
+            ChargeIntent::Preserve(None),
+            ChargeIntent::Preserve(Some(ChargeRange { min: 40, max: 85 })),
+        ] {
+            assert_eq!(intent_from_key(&intent_key(&intent)), Some(intent));
         }
+        assert_eq!(intent_from_key("preserve:40"), None);
+        assert_eq!(intent_from_key("whatever"), None);
+    }
+
+    /// `do_work` answers every request on an unknown board with an empty
+    /// message, which would otherwise reach the user as a blank error line.
+    #[test]
+    fn errors_without_a_message_still_say_something() {
+        let unsupported = IpcError::new(
+            ErrorCode::UnsupportedHardware,
+            "",
+            Some(UnsupportedInfo { board: "X1".into(), chip: Some("IT5571-07".into()) }),
+        );
+        assert_eq!(describe_error(&unsupported), "unsupported board X1 (chip IT5571-07)");
+
+        for code in [ErrorCode::Internal, ErrorCode::UnsupportedRequest, ErrorCode::Precondition] {
+            assert!(!describe_error(&IpcError::new(code, "", None)).is_empty());
+        }
+        assert_eq!(describe_error(&IpcError::new(ErrorCode::Internal, "boom", None)), "boom");
+    }
+
+    #[test]
+    fn metrics_interval_saturates_instead_of_wrapping() {
+        let IpcRequest::GetMetrics { live, .. } = metrics_request(Duration::from_secs(600)) else {
+            unreachable!()
+        };
+        assert_eq!(live, Some(u16::MAX));
     }
 }

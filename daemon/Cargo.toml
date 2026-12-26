@@ -8,11 +8,12 @@ license.workspace = true
 edition = "2024"
 
 [dependencies]
-bincode = "2.0"
+ipc = { path = "../ipc" }
+lecoo-types.workspace = true
+serde_json.workspace = true
 anyhow = "1.0"
 log = "0.4"
 ureq = "3.2.0"
-ipc = { path = "../ipc" }
 simplelog = "0.11"
 
 [target.'cfg(windows)'.dependencies]
@@ -24,3 +25,7 @@ winreg = "0.56.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
 systemd-journal-logger = "2.1.1"
+
+[features]
+# Raw EC writes over IPC. Anyone who can reach the socket can poke any EC address, dev builds only
+unsafe_write_using_ipc = []

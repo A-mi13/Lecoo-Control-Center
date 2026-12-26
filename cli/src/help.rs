@@ -1,23 +1,37 @@
-use ipc::Capabilities;
+use lecoo_types::caps::Capabilities;
 use rust_i18n::t;
 
 use std::io::IsTerminal;
 
 #[inline]
-pub fn bold() -> &'static str { if std::io::stdout().is_terminal() { "\x1b[1m" } else { "" } }
+pub fn bold() -> &'static str {
+    if std::io::stdout().is_terminal() { "\x1b[1m" } else { "" }
+}
 #[inline]
-pub fn bold_underline() -> &'static str { if std::io::stdout().is_terminal() { "\x1b[1;4m" } else { "" } }
+pub fn bold_underline() -> &'static str {
+    if std::io::stdout().is_terminal() { "\x1b[1;4m" } else { "" }
+}
 
 #[inline]
-pub fn err_red() -> &'static str { if std::io::stderr().is_terminal() { "\x1b[31m" } else { "" } }
+pub fn err_red() -> &'static str {
+    if std::io::stderr().is_terminal() { "\x1b[31m" } else { "" }
+}
 #[inline]
-pub fn err_bold() -> &'static str { if std::io::stderr().is_terminal() { "\x1b[1m" } else { "" } }
+pub fn err_bold() -> &'static str {
+    if std::io::stderr().is_terminal() { "\x1b[1m" } else { "" }
+}
 #[inline]
-pub fn err_bold_red() -> &'static str { if std::io::stderr().is_terminal() { "\x1b[1;31m" } else { "" } }
+pub fn err_bold_red() -> &'static str {
+    if std::io::stderr().is_terminal() { "\x1b[1;31m" } else { "" }
+}
 #[inline]
-pub fn err_reset() -> &'static str { if std::io::stderr().is_terminal() { "\x1b[0m" } else { "" } }
+pub fn err_reset() -> &'static str {
+    if std::io::stderr().is_terminal() { "\x1b[0m" } else { "" }
+}
 #[inline]
-pub fn reset() -> &'static str { if std::io::stdout().is_terminal() { "\x1b[0m" } else { "" } }
+pub fn reset() -> &'static str {
+    if std::io::stdout().is_terminal() { "\x1b[0m" } else { "" }
+}
 
 pub fn bin_name() -> String {
     std::env::args()
@@ -38,9 +52,16 @@ pub fn get_usage(target: Option<&str>, is_err: bool) -> String {
         Some("monitoring") => format!("{usage_prefix}{bin} monitoring [--rate <SECONDS>]"),
         Some("fan") => format!("{usage_prefix}{bin} fan <TARGET> <MODE> [PWM_VAL]"),
         Some("charge") => format!("{usage_prefix}{bin} charge [<PRESET> | --min <N> --max <N>]"),
+        Some("battery") => format!("{usage_prefix}{bin} battery"),
         Some("power") => format!("{usage_prefix}{bin} power [PROFILE]"),
         Some("kbd") => format!("{usage_prefix}{bin} kbd [MODE] [PWM_VAL]"),
-        Some("led") => format!("{usage_prefix}{bin} led <auto|custom> [PWM_VAL]"),
+        Some("led") => {
+            let pad = " ".repeat(t!("help_usage").chars().count() + 1);
+            format!(
+                "{usage_prefix}{bin} led [sleep] <auto|custom|breath> [PWM_VAL|PRESET]\n{pad}{bin} led flash [PRESET] [--for <SECONDS>]"
+            )
+        }
+        Some("hwtest") => format!("{usage_prefix}{bin} hwtest"),
         Some("daemon") => format!("{usage_prefix}{bin} daemon <SUBCOMMAND>"),
         _ => format!("{usage_prefix}{bin} <COMMAND> [OPTIONS]"),
     }
@@ -50,6 +71,9 @@ pub fn print_usage(target: Option<&str>) {
     println!("{}", get_usage(target, false));
 }
 
+/// Every arm here is a hand-aligned console table: the padding lives inside the
+/// format strings, so line breaks chosen by width would shred the output layout.
+#[rustfmt::skip]
 pub fn print_help(target: Option<&str>, caps: Option<&Capabilities>) {
     match target.map(|s| s.to_lowercase()).as_deref() {
         Some("info") => {
@@ -92,17 +116,13 @@ pub fn print_help(target: Option<&str>, caps: Option<&Capabilities>) {
             println!("          {}", t!("arg_fan_target_help"));
             println!();
             println!("          {}", t!("help_possible_values"));
-            println!("          - {}cpu{}:  {}", bold(), reset(), t!("arg_fan_target_cpu_help"));
-            println!("          - {}gpu{}:  {}", bold(), reset(), t!("arg_fan_target_gpu_help"));
-            println!("          - {}both{}: {}", bold(), reset(), t!("arg_fan_target_both_help"));
+            crate::defs::help_fan_target();
             println!();
             println!("  {}<MODE>{}", bold(), reset());
             println!("          {}", t!("arg_fan_mode_help"));
             println!();
             println!("          {}", t!("help_possible_values"));
-            println!("          - {}auto{}:   {}", bold(), reset(), t!("arg_fan_mode_auto_help"));
-            println!("          - {}full{}:   {}", bold(), reset(), t!("arg_fan_mode_full_help"));
-            println!("          - {}turbo{}:  {}", bold(), reset(), t!("arg_fan_mode_turbo_help"));
+            crate::defs::help_fan_mode();
             println!("          - {}custom{}: {}", bold(), reset(), t!("arg_fan_mode_custom_help"));
             println!();
             println!("  {}[PWM_VAL]{}", bold(), reset());
@@ -152,6 +172,13 @@ pub fn print_help(target: Option<&str>, caps: Option<&Capabilities>) {
             println!();
             print_options();
         }
+        Some("battery") => {
+            println!("{}", t!("cmd_battery_about"));
+            println!();
+            print_usage(target);
+            println!();
+            print_options();
+        }
         Some("power") => {
             println!("{}", t!("cmd_power_about"));
             println!();
@@ -162,9 +189,7 @@ pub fn print_help(target: Option<&str>, caps: Option<&Capabilities>) {
             println!("          {}", t!("arg_power_profile_help"));
             println!();
             println!("          {}", t!("help_possible_values"));
-            println!("          - {}silent{}:  {}", bold(), reset(), t!("arg_power_profile_silent_help"));
-            println!("          - {}default{}: {}", bold(), reset(), t!("arg_power_profile_default_help"));
-            println!("          - {}perf{}:    {}", bold(), reset(), t!("arg_power_profile_perf_help"));
+            crate::defs::help_power_profile();
             println!();
             print_options();
         }
@@ -178,10 +203,7 @@ pub fn print_help(target: Option<&str>, caps: Option<&Capabilities>) {
             println!("          {}", t!("arg_kbd_mode_help"));
             println!();
             println!("          {}", t!("help_possible_values"));
-            println!("          - {}off{}:    {}", bold(), reset(), t!("arg_kbd_mode_off_help"));
-            println!("          - {}low{}:    {}", bold(), reset(), t!("arg_kbd_mode_low_help"));
-            println!("          - {}medium{}: {}", bold(), reset(), t!("arg_kbd_mode_medium_help"));
-            println!("          - {}high{}:   {}", bold(), reset(), t!("arg_kbd_mode_high_help"));
+            crate::defs::help_kbd_level();
             println!("          - {}custom{}: {}", bold(), reset(), t!("arg_kbd_mode_custom_help"));
             println!();
             println!("  {}[PWM_VAL]{}", bold(), reset());
@@ -195,15 +217,29 @@ pub fn print_help(target: Option<&str>, caps: Option<&Capabilities>) {
             print_usage(target);
             println!();
             println!("{}{} {}", bold_underline(), t!("help_arguments"), reset());
-            println!("  {}<auto|custom>{}", bold(), reset());
+            println!("  {}[sleep]{}", bold(), reset());
+            println!("          {}", t!("arg_led_sleep_help"));
+            println!();
+            println!("  {}flash{}", bold(), reset());
+            println!("          {}", t!("arg_led_flash_help"));
+            println!();
+            println!("  {}<auto|custom|breath>{}", bold(), reset());
             println!("          {}", t!("help_possible_values"));
-            println!("          - {}auto{}:   {}", bold(), reset(), t!("cmd_led_auto_about"));
+            crate::defs::help_led_mode();
             println!("          - {}custom{}: {}", bold(), reset(), t!("cmd_led_custom_about"));
+            println!("          - {}breath{}: {}", bold(), reset(), t!("cmd_led_breath_about"));
             println!();
             println!("  {}[PWM_VAL]{}", bold(), reset());
             println!("          {}", t!("arg_led_val_help"));
             println!();
-            print_options();
+            println!("  {}[PRESET]{}", bold(), reset());
+            println!("          {}", t!("arg_led_preset_help"));
+            let names: Vec<&str> = lecoo_types::ec_types::BreathConfig::PRESETS.iter().map(|(n, _)| *n).collect();
+            println!("          {}", names.join(", "));
+            println!();
+            println!("{}{} {}", bold_underline(), t!("help_options"), reset());
+            println!("  {}--for{} <SECONDS>  {}", bold(), reset(), t!("arg_led_for_help"));
+            println!("  {}-h, --help{}       {}", bold(), reset(), t!("help_cmd_help_about"));
         }
         Some("daemon") => {
             println!("{}", t!("cmd_daemon_about"));
@@ -213,7 +249,21 @@ pub fn print_help(target: Option<&str>, caps: Option<&Capabilities>) {
             println!("{}{} {}", bold_underline(), t!("help_subcommands"), reset());
             println!("  {}telemetry <enable|disable|id>{}  {}", bold(), reset(), t!("cmd_daemon_telemetry_about"));
             println!("  {}settings <reset|read|apply>{}    {}", bold(), reset(), t!("cmd_daemon_settings_about"));
+            println!("  {}overheat [on|off|°C]{}           {}", bold(), reset(), t!("cmd_daemon_overheat_about"));
             println!("  {}version{}                        {}", bold(), reset(), t!("cmd_daemon_version_about"));
+            println!();
+            print_options();
+        }
+        Some("hwtest") => {
+            println!("Interactive hardware feature tester");
+            println!();
+            print_usage(target);
+            println!();
+            println!("Walks through each supported feature (keyboard backlight, fans,");
+            println!("LED ring), demonstrates changes and asks whether they were observed.");
+            println!("Power profiles are verified automatically (set/readback).");
+            println!();
+            println!("Original settings are restored after the test (including on Ctrl+C).");
             println!();
             print_options();
         }
@@ -238,10 +288,12 @@ fn print_global_help(caps: Option<&Capabilities>) {
     println!("  {}monitoring{}    {}", bold(), reset(), t!("cmd_monitoring_about"));
     println!("  {}fan{}           {}", bold(), reset(), t!("cmd_fan_about"));
     println!("  {}charge{}        {}", bold(), reset(), t!("cmd_charge_about"));
+    println!("  {}battery{}       {}", bold(), reset(), t!("cmd_battery_about"));
     println!("  {}power{}         {}", bold(), reset(), t!("cmd_power_about"));
     println!("  {}kbd{}           {}", bold(), reset(), t!("cmd_kbd_about"));
     println!("  {}led{}           {}", bold(), reset(), t!("cmd_led_about"));
     println!("  {}daemon{}        {}", bold(), reset(), t!("cmd_daemon_about"));
+    println!("  {}hwtest{}        Interactive hardware feature tester", bold(), reset());
     println!("  {}help{}          {}", bold(), reset(), t!("help_cmd_help_about"));
     println!();
     print_options();

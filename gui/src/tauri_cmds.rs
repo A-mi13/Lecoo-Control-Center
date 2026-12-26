@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use ipc::{
-    BreathBrightness, BreathConfig, BreathDelay, BreathStep, DaemonCommand, FanIndex,
-    FanMode, IpcRequest, IpcResponse, KeyboardBacklightLevel, PowerLedMode, PowerProfile,
+use ipc::{DaemonCommand, ErrorCode, IpcRequest, IpcResponse};
+use lecoo_types::ec_types::{
+    BreathConfig, ChargeIntent, ChargeRange, FanIndex, FanMode, KeyboardBacklightLevel, PowerLedMode,
+    PowerProfile,
 };
 use serde::Deserialize;
 use tauri::State;
@@ -10,9 +11,11 @@ use tauri::State;
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::diagnostics;
-use crate::ipc_client::IpcClient;
+use crate::ipc_client::{IpcClient, describe_error};
 use crate::logging::LogControl;
+use crate::prefs::{self, ShellPrefs};
 use crate::state::{AppState, CapabilitiesView, ConnectionStatus, SettingsView, Telemetry};
+use crate::tray::{self, TrayLabels};
 use crate::updates::{self, UpdateCheck};
 
 #[tauri::command]
@@ -28,23 +31,21 @@ pub fn get_connection_status(state: State<'_, Arc<AppState>>) -> ConnectionStatu
 // ---------- Setters ----------
 //
 // Each setter opens a fresh IpcClient connection, sends one request, and expects
-// IpcResponse::Success. Errors come back as plain strings (Tauri turns Err into a
+// IpcResponse::Success. They are `command(async)`: a plain sync command runs on
+// the main thread, and a pipe round-trip there freezes the window whenever the
+// daemon is busy with the EC. Errors come back as plain strings (Tauri turns Err into a
 // rejected promise on the JS side).
 
-pub fn apply_power_profile(profile: PowerProfile) -> Result<(), String> {
-    send_one(IpcRequest::SetPowerProfile(profile))
+fn ask(req: IpcRequest) -> Result<IpcResponse, String> {
+    let mut client = IpcClient::connect().map_err(|e| format!("{e:#}"))?;
+    client.request(&req).map_err(|e| format!("{e:#}"))
 }
 
-pub fn apply_fan_mode(fan: FanIndex, mode: FanMode) -> Result<(), String> {
-    send_one(IpcRequest::SetFanMode { fan, mode })
-}
-
-fn send_one(req: IpcRequest) -> Result<(), String> {
-    let mut client = IpcClient::connect().map_err(|e| e.to_string())?;
-    let resp: IpcResponse = client.request(&req).map_err(|e| e.to_string())?;
-    match resp {
-        IpcResponse::Success => Ok(()),
-        IpcResponse::Error(msg) => Err(msg),
+pub fn send_one(req: IpcRequest) -> Result<(), String> {
+    match ask(req)? {
+        // The daemon confirms a telemetry opt-out with its own variant
+        IpcResponse::Success | IpcResponse::TelemetryDisabledInfo => Ok(()),
+        IpcResponse::Error(e) => Err(describe_error(&e)),
         other => Err(format!("unexpected response: {other:?}")),
     }
 }
@@ -67,7 +68,7 @@ impl From<PowerProfileArg> for PowerProfile {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_power_profile(profile: PowerProfileArg) -> Result<(), String> {
     send_one(IpcRequest::SetPowerProfile(profile.into()))
 }
@@ -93,6 +94,7 @@ impl From<FanArg> for FanIndex {
 pub enum FanModeArg {
     Auto,
     Full,
+    Turbo,
     Custom { pwm: u8 },
 }
 
@@ -101,12 +103,13 @@ impl From<FanModeArg> for FanMode {
         match m {
             FanModeArg::Auto => FanMode::Auto,
             FanModeArg::Full => FanMode::Full,
+            FanModeArg::Turbo => FanMode::Turbo,
             FanModeArg::Custom { pwm } => FanMode::Custom(pwm),
         }
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_fan_mode(fan: FanArg, mode: FanModeArg) -> Result<(), String> {
     send_one(IpcRequest::SetFanMode {
         fan: fan.into(),
@@ -127,20 +130,28 @@ pub enum ApplyOutcome {
 /// Sets the charge intent by the opaque key the daemon advertised in
 /// `Capabilities.chargePresets[].key`. The GUI never invents an intent — an
 /// unknown key is rejected instead of being mapped to a default.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_charge_intent(key: String) -> Result<ApplyOutcome, String> {
     let intent = crate::ipc_client::intent_from_key(&key)
         .ok_or_else(|| format!("unknown charge intent key: {key}"))?;
 
-    let mut client = IpcClient::connect().map_err(|e| e.to_string())?;
-    let resp: IpcResponse = client
-        .request(&IpcRequest::SetChargeIntent(intent))
-        .map_err(|e| e.to_string())?;
+    apply_charge(intent)
+}
 
-    match resp {
+/// A user-defined range. The daemon checks it against the board's own bounds
+/// and rejects it on boards whose thresholds are fixed in firmware.
+#[tauri::command(async)]
+pub fn set_charge_range(min: u8, max: u8) -> Result<ApplyOutcome, String> {
+    apply_charge(ChargeIntent::Preserve(Some(ChargeRange { min, max })))
+}
+
+fn apply_charge(intent: ChargeIntent) -> Result<ApplyOutcome, String> {
+    match ask(IpcRequest::SetChargeIntent(intent))? {
         IpcResponse::Success => Ok(ApplyOutcome::Applied),
-        IpcResponse::Precondition(reason) => Ok(ApplyOutcome::Pending { reason }),
-        IpcResponse::Error(msg) => Err(msg),
+        IpcResponse::Error(e) if e.code == ErrorCode::Precondition => {
+            Ok(ApplyOutcome::Pending { reason: describe_error(&e) })
+        }
+        IpcResponse::Error(e) => Err(describe_error(&e)),
         other => Err(format!("unexpected response: {other:?}")),
     }
 }
@@ -172,100 +183,9 @@ impl From<KeyboardBacklightArg> for KeyboardBacklightLevel {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_keyboard_backlight(level: KeyboardBacklightArg) -> Result<(), String> {
     send_one(IpcRequest::SetKeyboardBacklight(level.into()))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum BreathBrightnessArg {
-    Max25Percent,
-    Max50Percent,
-    Max75Percent,
-    Max100Percent,
-}
-
-impl From<BreathBrightnessArg> for BreathBrightness {
-    fn from(b: BreathBrightnessArg) -> Self {
-        match b {
-            BreathBrightnessArg::Max25Percent => BreathBrightness::Max25Percent,
-            BreathBrightnessArg::Max50Percent => BreathBrightness::Max50Percent,
-            BreathBrightnessArg::Max75Percent => BreathBrightness::Max75Percent,
-            BreathBrightnessArg::Max100Percent => BreathBrightness::Max100Percent,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum BreathStepArg {
-    Slow,
-    Medium,
-    Fast,
-    Instant,
-}
-
-impl From<BreathStepArg> for BreathStep {
-    fn from(s: BreathStepArg) -> Self {
-        match s {
-            BreathStepArg::Slow => BreathStep::Slow,
-            BreathStepArg::Medium => BreathStep::Medium,
-            BreathStepArg::Fast => BreathStep::Fast,
-            BreathStepArg::Instant => BreathStep::Instant,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum BreathDelayArg {
-    Ms15,
-    Ms125,
-    Ms250,
-    Sec0_5,
-    Sec1,
-    Sec2,
-    Sec4,
-}
-
-impl From<BreathDelayArg> for BreathDelay {
-    fn from(d: BreathDelayArg) -> Self {
-        match d {
-            BreathDelayArg::Ms15 => BreathDelay::Ms15,
-            BreathDelayArg::Ms125 => BreathDelay::Ms125,
-            BreathDelayArg::Ms250 => BreathDelay::Ms250,
-            BreathDelayArg::Sec0_5 => BreathDelay::Sec0_5,
-            BreathDelayArg::Sec1 => BreathDelay::Sec1,
-            BreathDelayArg::Sec2 => BreathDelay::Sec2,
-            BreathDelayArg::Sec4 => BreathDelay::Sec4,
-        }
-    }
-}
-
-// No `rename_all`: the frontend's BreathConfig (src-ui/pages/led/presets.ts)
-// mirrors the Rust field names in snake_case, and the preset table is written
-// that way too. Renaming to camelCase here made every animation apply fail with
-// "missing field `maxBrightness`".
-#[derive(Debug, Deserialize)]
-pub struct BreathConfigArg {
-    pub max_brightness: BreathBrightnessArg,
-    pub step_up: BreathStepArg,
-    pub step_down: BreathStepArg,
-    pub delay_at_max: BreathDelayArg,
-    pub delay_at_min: BreathDelayArg,
-}
-
-impl From<BreathConfigArg> for BreathConfig {
-    fn from(b: BreathConfigArg) -> Self {
-        BreathConfig {
-            max_brightness: b.max_brightness.into(),
-            step_up: b.step_up.into(),
-            step_down: b.step_down.into(),
-            delay_at_max: b.delay_at_max.into(),
-            delay_at_min: b.delay_at_min.into(),
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -273,7 +193,8 @@ impl From<BreathConfigArg> for BreathConfig {
 pub enum PowerLedModeArg {
     Auto,
     Custom { value: u8 },
-    Animation { config: BreathConfigArg },
+    /// `BreathConfig` keeps its snake_case fields, as does presets.ts
+    Animation { config: BreathConfig },
 }
 
 impl From<PowerLedModeArg> for PowerLedMode {
@@ -281,17 +202,50 @@ impl From<PowerLedModeArg> for PowerLedMode {
         match m {
             PowerLedModeArg::Auto => PowerLedMode::Auto,
             PowerLedModeArg::Custom { value } => PowerLedMode::Custom(value),
-            PowerLedModeArg::Animation { config } => PowerLedMode::Animation(config.into()),
+            PowerLedModeArg::Animation { config } => PowerLedMode::Animation(config),
         }
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_led_mode(mode: PowerLedModeArg) -> Result<(), String> {
     send_one(IpcRequest::SetLedMode(mode.into()))
 }
 
-#[tauri::command]
+/// What the ring shows while the laptop sleeps. Only stored: the daemon
+/// applies it on the way down.
+#[tauri::command(async)]
+pub fn set_led_on_sleep(mode: PowerLedModeArg) -> Result<(), String> {
+    send_one(IpcRequest::DaemonCommand(DaemonCommand::SetLedOnSleep(mode.into())))
+}
+
+/// Plays an effect on the real ring once, the daemon restores the saved mode.
+#[tauri::command(async)]
+pub fn flash_led(config: BreathConfig, duration_ms: u16) -> Result<(), String> {
+    send_one(IpcRequest::FlashLed { effect: config, duration_ms })
+}
+
+/// Below this the alarm would be on during ordinary load.
+const OVERHEAT_MIN_C: u8 = 60;
+/// The N155A sensor tops out at 103 °C, a higher threshold never fires.
+const OVERHEAT_MAX_C: u8 = 100;
+
+#[tauri::command(async)]
+pub fn set_overheat_alert(threshold: Option<u8>) -> Result<(), String> {
+    if let Some(t) = threshold
+        && !(OVERHEAT_MIN_C..=OVERHEAT_MAX_C).contains(&t)
+    {
+        return Err(format!("threshold {t} is outside {OVERHEAT_MIN_C}..={OVERHEAT_MAX_C}"));
+    }
+    send_one(IpcRequest::DaemonCommand(DaemonCommand::SetOverheatAlert(threshold)))
+}
+
+#[tauri::command(async)]
+pub fn set_usage_stats(enabled: bool) -> Result<(), String> {
+    send_one(IpcRequest::DaemonCommand(DaemonCommand::ActivateTelemetry(enabled)))
+}
+
+#[tauri::command(async)]
 pub fn restore_defaults() -> Result<(), String> {
     send_one(IpcRequest::DaemonCommand(DaemonCommand::RestoreDefaults))
 }
@@ -299,18 +253,11 @@ pub fn restore_defaults() -> Result<(), String> {
 /// The daemon's current settings. Pages read this on mount so a control
 /// reflects what the hardware is actually set to, instead of resetting to a
 /// hardcoded default every time the user navigates away and back.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_settings() -> Result<SettingsView, String> {
-    let mut client = IpcClient::connect().map_err(|e| e.to_string())?;
-    let resp: IpcResponse = client
-        .request(&IpcRequest::DaemonCommand(DaemonCommand::GetSettings))
-        .map_err(|e| e.to_string())?;
-
-    match resp {
-        IpcResponse::DaemonResponse(ipc::DaemonResponse::Settings(s)) => {
-            Ok(SettingsView::from(&s))
-        }
-        IpcResponse::Error(msg) => Err(msg),
+    match ask(IpcRequest::DaemonCommand(DaemonCommand::GetSettings))? {
+        IpcResponse::Settings(s) => Ok(SettingsView::from(s.as_ref())),
+        IpcResponse::Error(e) => Err(describe_error(&e)),
         other => Err(format!("unexpected response: {other:?}")),
     }
 }
@@ -320,13 +267,27 @@ pub fn reconnect_now(state: State<'_, Arc<AppState>>) {
     state.reconnect_signal.notify_one();
 }
 
-/// Mirrors the Settings "close to tray" toggle into Rust, where the
-/// window-close handler lives.
+/// Mirrors the window and tray toggles into Rust, which needs them before the
+/// webview exists (start minimized) and in the window-close handler.
 #[tauri::command]
-pub fn set_close_to_tray(enabled: bool, state: State<'_, Arc<AppState>>) {
-    state
-        .close_to_tray
-        .store(enabled, std::sync::atomic::Ordering::Relaxed);
+pub fn set_shell_prefs(
+    prefs: ShellPrefs,
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    if *state.shell_prefs.read() == prefs {
+        return Ok(());
+    }
+    *state.shell_prefs.write() = prefs;
+    tray::set_visible(&app, prefs.show_tray_icon);
+    prefs::save(&app, &prefs)
+}
+
+/// The tray menu is native, so the frontend hands over the translated strings
+/// whenever the language changes.
+#[tauri::command]
+pub fn set_tray_labels(labels: TrayLabels, app: tauri::AppHandle) -> Result<(), String> {
+    tray::set_labels(&app, &labels).map_err(|e| e.to_string())
 }
 
 /// Tell the Rust poller whether the main window is visible. Hidden →
@@ -486,6 +447,13 @@ mod tests {
     fn fan_and_keyboard_payloads_from_frontend_deserialize() {
         let full: FanModeArg = serde_json::from_str(r#"{"kind":"full"}"#).expect("fan full");
         assert!(matches!(full, FanModeArg::Full));
+
+        let turbo: FanModeArg = serde_json::from_str(r#"{"kind":"turbo"}"#).expect("fan turbo");
+        assert!(matches!(turbo, FanModeArg::Turbo));
+
+        let custom: FanModeArg =
+            serde_json::from_str(r#"{"kind":"custom","pwm":120}"#).expect("fan custom");
+        assert!(matches!(custom, FanModeArg::Custom { pwm: 120 }));
 
         let auto: FanModeArg = serde_json::from_str(r#"{"kind":"auto"}"#).expect("fan auto");
         assert!(matches!(auto, FanModeArg::Auto));

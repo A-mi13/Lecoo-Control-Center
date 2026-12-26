@@ -1,31 +1,29 @@
 //! Custom CLI Parser using `lexopt`.
-//! 
+//!
 //! Why aren't we using `clap`?
 //! `clap` requires the entire CLI structure (commands, arguments, possible values)
-//! to be statically defined at compile time. However, this application heavily relies 
-//! on dynamic hardware capabilities retrieved via IPC (e.g., supported charge presets, 
-//! power profiles). Injecting dynamic states into `clap`'s static tree requires 
+//! to be statically defined at compile time. However, this application heavily relies
+//! on dynamic hardware capabilities retrieved via IPC (e.g., supported charge presets,
+//! power profiles). Injecting dynamic states into `clap`'s static tree requires
 //! extensive hacks and defeats the purpose of the library.
-//! 
-//! By using `lexopt`, we maintain a lightweight, stream-based parsing approach. 
+//!
+//! By using `lexopt`, we maintain a lightweight, stream-based parsing approach.
 //! It allows us to manually parse arguments based on the daemon's runtime `Capabilities`
-//! while keeping the binary size incredibly lean, compile times fast, and providing 
+//! while keeping the binary size incredibly lean, compile times fast, and providing
 //! a completely dynamic `--help` output that actually matches the user's hardware.
 
-use ipc::{
-    Capabilities, ChargeIntent, ChargeRange, FanMode, KeyboardBacklightLevel,
-    PowerLedMode, PowerProfile,
+use lecoo_types::caps::Capabilities;
+use lecoo_types::ec_types::{
+    BreathConfig, ChargeIntent, ChargeRange, FanMode, KeyboardBacklightLevel, PowerLedMode, PowerProfile,
 };
+use lecoo_types::settings::OVERHEAT_DEFAULT_C;
 use lexopt::prelude::*;
 use rust_i18n::t;
 
-
-#[derive(Debug, Clone)]
-pub enum FanTarget {
-    Cpu,
-    Gpu,
-    Both,
-}
+use crate::defs::{
+    FanTarget, ParseError, parse_fan_mode, parse_fan_target, parse_int_arg, parse_kbd_level, parse_led_mode,
+    parse_power_profile, parse_u8_arg, require_arg,
+};
 
 #[derive(Debug, Clone)]
 pub enum DaemonSubcommand {
@@ -35,6 +33,9 @@ pub enum DaemonSubcommand {
     SettingsReset,
     SettingsRead,
     SettingsApply,
+    /// None turns the alarm off
+    Overheat(Option<u8>),
+    OverheatStatus,
     Version,
 }
 
@@ -47,20 +48,18 @@ pub enum CliCommand {
     Power { profile: Option<PowerProfile> },
     Fan { target: FanTarget, mode: FanMode },
     Charge { intent: Option<ChargeIntent> },
+    Battery,
     Kbd { level: Option<KeyboardBacklightLevel> },
     Led { mode: PowerLedMode },
+    LedSleep { mode: PowerLedMode },
+    LedFlash { effect: BreathConfig, duration_ms: u16 },
     Daemon(DaemonSubcommand),
+    HwTest,
+    Read { addr: u16, count: u16 },
+    Write { addr: u16, val: u8 },
     Help { target: Option<String> },
     Version,
 }
-
-#[derive(Debug)]
-pub struct ParseError {
-    pub message: String,
-    pub command: Option<String>,
-}
-
-
 
 macro_rules! parse_bail {
     ($cmd:expr, $($arg:tt)*) => {
@@ -79,22 +78,22 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
     let mut min_val: Option<u8> = None;
     let mut max_val: Option<u8> = None;
     let mut rate_val: Option<f32> = None;
+    let mut for_val: Option<f32> = None;
     let mut wants_help = false;
 
-    while let Some(arg) = parser.next().map_err(|e| ParseError {
-        message: e.to_string(),
-        command: command_name.clone(),
-    })? {
+    while let Some(arg) = parser
+        .next()
+        .map_err(|e| ParseError { message: e.to_string(), command: command_name.clone() })?
+    {
         match arg {
             Short('h') | Long("help") => {
                 wants_help = true;
             }
             Short('v') | Long("version") => return Ok(CliCommand::Version),
             Long("min") => {
-                let val_str = parser.value().map_err(|e| ParseError {
-                    message: e.to_string(),
-                    command: command_name.clone(),
-                })?;
+                let val_str = parser
+                    .value()
+                    .map_err(|e| ParseError { message: e.to_string(), command: command_name.clone() })?;
                 let v: u8 = val_str.parse().map_err(|_| ParseError {
                     message: "Invalid value for --min".into(),
                     command: command_name.clone(),
@@ -102,10 +101,9 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
                 min_val = Some(v);
             }
             Long("max") => {
-                let val_str = parser.value().map_err(|e| ParseError {
-                    message: e.to_string(),
-                    command: command_name.clone(),
-                })?;
+                let val_str = parser
+                    .value()
+                    .map_err(|e| ParseError { message: e.to_string(), command: command_name.clone() })?;
                 let v: u8 = val_str.parse().map_err(|_| ParseError {
                     message: "Invalid value for --max".into(),
                     command: command_name.clone(),
@@ -113,15 +111,24 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
                 max_val = Some(v);
             }
             Long("rate") => {
-                let val_str = parser.value().map_err(|e| ParseError {
-                    message: e.to_string(),
-                    command: command_name.clone(),
-                })?;
+                let val_str = parser
+                    .value()
+                    .map_err(|e| ParseError { message: e.to_string(), command: command_name.clone() })?;
                 let v: f32 = val_str.parse().map_err(|_| ParseError {
                     message: "Invalid value for --rate".into(),
                     command: command_name.clone(),
                 })?;
                 rate_val = Some(v);
+            }
+            Long("for") => {
+                let val_str = parser
+                    .value()
+                    .map_err(|e| ParseError { message: e.to_string(), command: command_name.clone() })?;
+                let v: f32 = val_str.parse().map_err(|_| ParseError {
+                    message: "Invalid value for --for".into(),
+                    command: command_name.clone(),
+                })?;
+                for_val = Some(v);
             }
             Value(val) => {
                 let s = val.into_string().map_err(|_| ParseError {
@@ -142,15 +149,13 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
                 return Err(ParseError {
                     message: arg.unexpected().to_string(),
                     command: command_name.clone(),
-                })
+                });
             }
         }
     }
 
     if wants_help {
-        return Ok(CliCommand::Help {
-            target: command_name.or_else(|| args.first().cloned()),
-        });
+        return Ok(CliCommand::Help { target: command_name.or_else(|| args.first().cloned()) });
     }
 
     let Some(cmd) = command_name else {
@@ -170,12 +175,7 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
 
         "power" => {
             if let Some(p_str) = args.first() {
-                let profile = match p_str.to_lowercase().as_str() {
-                    "silent" => PowerProfile::Silent,
-                    "default" => PowerProfile::Default,
-                    "perf" | "performance" => PowerProfile::Performance,
-                    _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = p_str, arg = "[PROFILE]")),
-                };
+                let profile = parse_power_profile(p_str, "[PROFILE]", &cmd_ctx)?;
                 Ok(CliCommand::Power { profile: Some(profile) })
             } else {
                 Ok(CliCommand::Power { profile: None })
@@ -183,39 +183,16 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
         }
 
         "fan" => {
-            let target_str = args.first().ok_or_else(|| ParseError {
-                message: t!("err_missing_args", args = "  <TARGET>\n  <MODE>").into(),
-                command: cmd_ctx.clone(),
-            })?;
+            let target_str = require_arg(&args, 0, "<TARGET>\n  <MODE>", &cmd_ctx)?;
+            let mode_str = require_arg(&args, 1, "<MODE>", &cmd_ctx)?;
 
-            let mode_str = args.get(1).ok_or_else(|| ParseError {
-                message: t!("err_missing_args", args = "  <MODE>").into(),
-                command: cmd_ctx.clone(),
-            })?;
+            let target = parse_fan_target(target_str, "<TARGET>", &cmd_ctx)?;
 
-            let target = match target_str.to_lowercase().as_str() {
-                "cpu" => FanTarget::Cpu,
-                "gpu" => FanTarget::Gpu,
-                "both" => FanTarget::Both,
-                _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = target_str, arg = "<TARGET>")),
-            };
-
-            let mode = match mode_str.to_lowercase().as_str() {
-                "auto" => FanMode::Auto,
-                "full" => FanMode::Full,
-                "turbo" => FanMode::Turbo,
-                "custom" => {
-                    let val_str = args.get(2).ok_or_else(|| ParseError {
-                        message: t!("err_missing_args", args = "  [PWM_VAL]").into(),
-                        command: cmd_ctx.clone(),
-                    })?;
-                    let pwm: u8 = val_str.parse().map_err(|_| ParseError {
-                        message: t!("err_invalid_value", val = val_str, arg = "[PWM_VAL]").into(),
-                        command: cmd_ctx.clone(),
-                    })?;
-                    FanMode::Custom(pwm)
-                }
-                _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = mode_str, arg = "<MODE>")),
+            let mode = if mode_str.eq_ignore_ascii_case("custom") {
+                let pwm = parse_u8_arg(&args, 2, "[PWM_VAL]", &cmd_ctx)?;
+                FanMode::Custom(pwm)
+            } else {
+                parse_fan_mode(mode_str, "<MODE>", &cmd_ctx)?
             };
 
             Ok(CliCommand::Fan { target, mode })
@@ -232,7 +209,9 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
                 let preset_name = preset_str.to_lowercase();
 
                 if let Some(c) = caps {
-                    if let Some((_, intent)) = c.charge.presets.iter().find(|(name, _)| name.eq_ignore_ascii_case(&preset_name)) {
+                    if let Some((_, intent)) =
+                        c.charge.presets.iter().find(|(name, _)| name.eq_ignore_ascii_case(&preset_name))
+                    {
                         return Ok(CliCommand::Charge { intent: Some(*intent) });
                     }
                 }
@@ -244,7 +223,11 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
                     "lifespan" => ChargeIntent::Preserve(Some(ChargeRange { min: 55, max: 60 })),
                     "desk" => ChargeIntent::Preserve(Some(ChargeRange { min: 40, max: 50 })),
                     "hold" | "freeze" => ChargeIntent::Freeze,
-                    _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = preset_str, arg = "[PRESET]")),
+                    _ => parse_bail!(
+                        cmd_ctx,
+                        "{}",
+                        t!("err_invalid_value", val = preset_str, arg = "[PRESET]")
+                    ),
                 };
                 Ok(CliCommand::Charge { intent: Some(intent) })
             } else {
@@ -252,25 +235,15 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
             }
         }
 
+        "battery" => Ok(CliCommand::Battery),
+
         "kbd" => {
             if let Some(mode_str) = args.first() {
-                let level = match mode_str.to_lowercase().as_str() {
-                    "off" => KeyboardBacklightLevel::Off,
-                    "low" => KeyboardBacklightLevel::Low,
-                    "medium" => KeyboardBacklightLevel::Medium,
-                    "high" => KeyboardBacklightLevel::High,
-                    "custom" => {
-                        let val_str = args.get(1).ok_or_else(|| ParseError {
-                            message: t!("err_missing_args", args = "  [PWM_VAL]").into(),
-                            command: cmd_ctx.clone(),
-                        })?;
-                        let v: u8 = val_str.parse().map_err(|_| ParseError {
-                            message: t!("err_invalid_value", val = val_str, arg = "[PWM_VAL]").into(),
-                            command: cmd_ctx.clone(),
-                        })?;
-                        KeyboardBacklightLevel::Custom(v)
-                    }
-                    _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = mode_str, arg = "[MODE]")),
+                let level = if mode_str.eq_ignore_ascii_case("custom") {
+                    let pwm = parse_u8_arg(&args, 1, "[PWM_VAL]", &cmd_ctx)?;
+                    KeyboardBacklightLevel::Custom(pwm)
+                } else {
+                    parse_kbd_level(mode_str, "[MODE]", &cmd_ctx)?
                 };
                 Ok(CliCommand::Kbd { level: Some(level) })
             } else {
@@ -279,26 +252,25 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
         }
 
         "led" => {
-            let action_str = args.first().ok_or_else(|| ParseError {
-                message: t!("err_missing_args", args = "  <auto|custom>").into(),
-                command: cmd_ctx.clone(),
-            })?;
-            let mode = match action_str.to_lowercase().as_str() {
-                "auto" => PowerLedMode::Auto,
-                "custom" => {
-                    let val_str = args.get(1).ok_or_else(|| ParseError {
-                        message: t!("err_missing_args", args = "  [PWM_VAL]").into(),
-                        command: cmd_ctx.clone(),
-                    })?;
-                    let v: u8 = val_str.parse().map_err(|_| ParseError {
-                        message: t!("err_invalid_value", val = val_str, arg = "[PWM_VAL]").into(),
-                        command: cmd_ctx.clone(),
-                    })?;
-                    PowerLedMode::Custom(v)
-                }
-                _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = action_str, arg = "<auto|custom>")),
-            };
-            Ok(CliCommand::Led { mode })
+            // no animation check here: on boards without the breath engine the daemon flashes at full brightness
+            if args.first().is_some_and(|a| a.eq_ignore_ascii_case("flash")) {
+                let effect = match args.get(1) {
+                    Some(name) => parse_preset(name, &cmd_ctx)?,
+                    None => BreathConfig::ALERT,
+                };
+                // `as` saturates, so a silly --for just clamps to 0..65 s
+                let duration_ms = (for_val.unwrap_or(1.5) * 1000.0) as u16;
+                return Ok(CliCommand::LedFlash { effect, duration_ms });
+            }
+
+            let sleep = args.first().is_some_and(|a| a.eq_ignore_ascii_case("sleep"));
+            let mode = parse_led_args(&args[sleep as usize..], &cmd_ctx)?;
+
+            // the daemon won't stop us, it would just store a mode it can never apply
+            if matches!(mode, PowerLedMode::Animation(_)) && caps.is_some_and(|c| !c.led.animation) {
+                parse_bail!(cmd_ctx, "{}", t!("err_led_no_animation"));
+            }
+            Ok(if sleep { CliCommand::LedSleep { mode } } else { CliCommand::Led { mode } })
         }
 
         "daemon" => {
@@ -317,9 +289,21 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
                         "enable" => DaemonSubcommand::TelemetryEnable,
                         "disable" => DaemonSubcommand::TelemetryDisable,
                         "id" => DaemonSubcommand::TelemetryId,
-                        _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = action, arg = "<enable|disable|id>")),
+                        _ => parse_bail!(
+                            cmd_ctx,
+                            "{}",
+                            t!("err_invalid_value", val = action, arg = "<enable|disable|id>")
+                        ),
                     }
                 }
+                "overheat" => match args.get(1).map(|a| a.to_lowercase()).as_deref() {
+                    None => DaemonSubcommand::OverheatStatus,
+                    Some("on") => DaemonSubcommand::Overheat(Some(OVERHEAT_DEFAULT_C)),
+                    Some("off") => DaemonSubcommand::Overheat(None),
+                    Some(_) => {
+                        DaemonSubcommand::Overheat(Some(parse_int_arg(&args, 1, "[on|off|°C]", &cmd_ctx)?))
+                    }
+                },
                 "settings" => {
                     let action = args.get(1).ok_or_else(|| ParseError {
                         message: t!("err_missing_args", args = "  <reset|read|apply>").into(),
@@ -329,7 +313,11 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
                         "reset" => DaemonSubcommand::SettingsReset,
                         "read" => DaemonSubcommand::SettingsRead,
                         "apply" => DaemonSubcommand::SettingsApply,
-                        _ => parse_bail!(cmd_ctx, "{}", t!("err_invalid_value", val = action, arg = "<reset|read|apply>")),
+                        _ => parse_bail!(
+                            cmd_ctx,
+                            "{}",
+                            t!("err_invalid_value", val = action, arg = "<reset|read|apply>")
+                        ),
                     }
                 }
                 _ => parse_bail!(cmd_ctx, "{}", t!("err_unrecognized_subcmd", cmd = sub)),
@@ -337,23 +325,76 @@ pub fn parse_args(caps: Option<&Capabilities>) -> Result<CliCommand, ParseError>
             Ok(CliCommand::Daemon(daemon_sub))
         }
 
-                _ => {
-                    let known_commands = ["info", "temps", "fans", "monitoring", "fan", "charge", "power", "kbd", "led", "daemon", "help"];
-                    let mut best_match = None;
-                    let mut best_dist = usize::MAX;
-                    for k in known_commands {
-                        let dist = strsim::levenshtein(&cmd, k);
-                        if dist < best_dist && dist <= 2 {
-                            best_dist = dist;
-                            best_match = Some(k);
-                        }
-                    }
+        "hwtest" => Ok(CliCommand::HwTest),
 
-                    if let Some(suggestion) = best_match {
-                        parse_bail!(None, "{}\n\n{}", t!("err_unrecognized_cmd", cmd = cmd), t!("err_did_you_mean", suggestion = suggestion));
-                    } else {
-                        parse_bail!(None, "{}", t!("err_unrecognized_cmd", cmd = cmd));
-                    }
+        // Secret dev commands: not in help and not in `known_commands`,
+        // so a typo never suggests them either
+        "read" => {
+            let addr = parse_int_arg(&args, 0, "<ADDR>", &cmd_ctx)?;
+            let count = if args.len() > 1 { parse_int_arg(&args, 1, "[COUNT]", &cmd_ctx)? } else { 1 };
+            Ok(CliCommand::Read { addr, count })
+        }
+        "write" => {
+            let addr = parse_int_arg(&args, 0, "<ADDR>", &cmd_ctx)?;
+            let val = parse_int_arg(&args, 1, "<VAL>", &cmd_ctx)?;
+            Ok(CliCommand::Write { addr, val })
+        }
+
+        _ => {
+            let known_commands = [
+                "info",
+                "temps",
+                "fans",
+                "monitoring",
+                "fan",
+                "charge",
+                "battery",
+                "power",
+                "kbd",
+                "led",
+                "daemon",
+                "hwtest",
+                "help",
+            ];
+            let mut best_match = None;
+            let mut best_dist = usize::MAX;
+            for k in known_commands {
+                let dist = strsim::levenshtein(&cmd, k);
+                if dist < best_dist && dist <= 2 {
+                    best_dist = dist;
+                    best_match = Some(k);
                 }
+            }
+
+            if let Some(suggestion) = best_match {
+                parse_bail!(
+                    None,
+                    "{}\n\n{}",
+                    t!("err_unrecognized_cmd", cmd = cmd),
+                    t!("err_did_you_mean", suggestion = suggestion)
+                );
+            } else {
+                parse_bail!(None, "{}", t!("err_unrecognized_cmd", cmd = cmd));
+            }
+        }
     }
+}
+
+/// `<auto | custom PWM_VAL | breath PRESET>`, shared by `led` and `led sleep`
+fn parse_led_args(args: &[String], cmd_ctx: &Option<String>) -> Result<PowerLedMode, ParseError> {
+    let action = require_arg(args, 0, "<auto|custom|breath>", cmd_ctx)?;
+    match action.to_lowercase().as_str() {
+        "custom" => Ok(PowerLedMode::Custom(parse_u8_arg(args, 1, "[PWM_VAL]", cmd_ctx)?)),
+        "breath" => {
+            Ok(PowerLedMode::Animation(parse_preset(require_arg(args, 1, "<PRESET>", cmd_ctx)?, cmd_ctx)?))
+        }
+        _ => parse_led_mode(action, "<auto|custom|breath>", cmd_ctx),
+    }
+}
+
+fn parse_preset(name: &str, cmd_ctx: &Option<String>) -> Result<BreathConfig, ParseError> {
+    BreathConfig::by_name(name).ok_or_else(|| ParseError {
+        message: t!("err_invalid_value", val = name, arg = "<PRESET>").into(),
+        command: cmd_ctx.clone(),
+    })
 }

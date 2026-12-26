@@ -1,6 +1,9 @@
+use lecoo_types::{caps::*, ec_types::*, settings::CurrentSettings};
 use parking_lot::RwLock;
 use std::sync::atomic::AtomicBool;
 use tokio::sync::Notify;
+
+use crate::prefs::ShellPrefs;
 
 #[derive(Clone, Debug, serde::Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +14,8 @@ pub struct Telemetry {
     pub gpu_fan_rpm: u32,
     /// Battery state-of-charge in percent (0..=100).
     pub battery_percent: u8,
+    /// Gauge readings. None on boards without one, or if the read failed.
+    pub battery: Option<BatteryView>,
     /// Charge intent as reported by the daemon, plus the thresholds actually
     /// in force. Replaces the old raw (min, max) pair.
     pub charge: ChargeState,
@@ -18,6 +23,50 @@ pub struct Telemetry {
     /// None means the GUI couldn't query the OS this tick.
     pub ac_connected: Option<bool>,
     pub timestamp_ms: u64,
+}
+
+/// Battery gauge readings with the derived values already worked out, so the
+/// frontend doesn't repeat the maths in `lecoo_types::BatteryInfo`.
+#[derive(Clone, Debug, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryView {
+    /// Full capacity against the design one. The latter is a firmware constant
+    /// on N155A rather than the real pack's, so this can come out above 100.
+    pub health_pct: Option<f32>,
+    pub cycles: u16,
+    pub design_mah: u16,
+    pub full_mah: u16,
+    pub remaining_mah: u16,
+    pub full_wh: f32,
+    pub remaining_wh: f32,
+    pub voltage_mv: u16,
+    pub cell_mv: Option<u16>,
+    /// Negative while discharging, 0 when idle.
+    pub current_ma: i32,
+    pub power_w: f32,
+    /// Minutes until empty, or until the charge limit while charging.
+    pub eta_min: Option<u32>,
+}
+
+impl BatteryView {
+    pub fn new(b: &BatteryInfo, limit_max: u8) -> Self {
+        // (0, 0) is how "no limit" is reported
+        let stop_pct = if limit_max == 0 { 100 } else { limit_max };
+        Self {
+            health_pct: b.health_pct(),
+            cycles: b.cycles,
+            design_mah: b.design_mah,
+            full_mah: b.full_mah,
+            remaining_mah: b.remaining_mah,
+            full_wh: b.full_wh(),
+            remaining_wh: b.remaining_wh(),
+            voltage_mv: b.voltage_mv,
+            cell_mv: b.cell_mv(),
+            current_ma: b.current_ma,
+            power_w: b.power_w(),
+            eta_min: b.eta_min(stop_pct),
+        }
+    }
 }
 
 /// Charge state for the UI. `desired` is what the user asked for, `effective`
@@ -60,18 +109,28 @@ pub struct SettingsView {
     pub led_mode: String,
     /// Brightness when led_mode is "Static".
     pub led_static: Option<u8>,
+    /// Config when led_mode is "Animation".
+    pub led_config: Option<BreathConfig>,
+    /// Same three fields for what the ring shows while the laptop sleeps.
+    pub led_sleep_mode: String,
+    pub led_sleep_static: Option<u8>,
+    pub led_sleep_config: Option<BreathConfig>,
+    /// CPU °C that turns on the LED alarm. None means it's off.
+    pub overheat_alert_c: Option<u8>,
+    /// The daemon's anonymous usage statistics, not the sensor readings.
+    pub telemetry_enabled: bool,
     /// Charge intent key, matching `CapabilitiesView::charge_presets[].key`.
     pub charge: String,
 }
 
-impl From<&ipc::CurrentSettings> for SettingsView {
-    fn from(s: &ipc::CurrentSettings) -> Self {
-        fn fan(mode: &ipc::FanMode) -> (String, Option<u8>) {
+impl From<&CurrentSettings> for SettingsView {
+    fn from(s: &CurrentSettings) -> Self {
+        fn fan(mode: &FanMode) -> (String, Option<u8>) {
             match mode {
-                ipc::FanMode::Auto => ("Auto".into(), None),
-                ipc::FanMode::Full => ("Full".into(), None),
-                ipc::FanMode::Turbo => ("Turbo".into(), None),
-                ipc::FanMode::Custom(d) => ("Custom".into(), Some(*d)),
+                FanMode::Auto => ("Auto".into(), None),
+                FanMode::Full => ("Full".into(), None),
+                FanMode::Turbo => ("Turbo".into(), None),
+                FanMode::Custom(d) => ("Custom".into(), Some(*d)),
             }
         }
 
@@ -79,18 +138,23 @@ impl From<&ipc::CurrentSettings> for SettingsView {
         let (fan_mode_gpu, fan_duty_gpu) = fan(&s.fan_mode_gpu);
 
         let (keyboard_backlight, keyboard_custom) = match s.keyboard_backlight {
-            ipc::KeyboardBacklightLevel::Off => ("Off".to_string(), None),
-            ipc::KeyboardBacklightLevel::Low => ("Low".to_string(), None),
-            ipc::KeyboardBacklightLevel::Medium => ("Medium".to_string(), None),
-            ipc::KeyboardBacklightLevel::High => ("High".to_string(), None),
-            ipc::KeyboardBacklightLevel::Custom(v) => ("Custom".to_string(), Some(v)),
+            KeyboardBacklightLevel::Off => ("Off".to_string(), None),
+            KeyboardBacklightLevel::Low => ("Low".to_string(), None),
+            KeyboardBacklightLevel::Medium => ("Medium".to_string(), None),
+            KeyboardBacklightLevel::High => ("High".to_string(), None),
+            KeyboardBacklightLevel::Custom(v) => ("Custom".to_string(), Some(v)),
         };
 
-        let (led_mode, led_static) = match s.led_mode {
-            ipc::PowerLedMode::Auto => ("Auto".to_string(), None),
-            ipc::PowerLedMode::Custom(v) => ("Static".to_string(), Some(v)),
-            ipc::PowerLedMode::Animation(_) => ("Animation".to_string(), None),
-        };
+        fn led(mode: &PowerLedMode) -> (String, Option<u8>, Option<BreathConfig>) {
+            match mode {
+                PowerLedMode::Auto => ("Auto".into(), None, None),
+                PowerLedMode::Custom(v) => ("Static".into(), Some(*v), None),
+                PowerLedMode::Animation(c) => ("Animation".into(), None, Some(*c)),
+            }
+        }
+
+        let (led_mode, led_static, led_config) = led(&s.led_mode);
+        let (led_sleep_mode, led_sleep_static, led_sleep_config) = led(&s.led_on_sleep);
 
         Self {
             power_profile: s.power_profile.to_string(),
@@ -102,6 +166,12 @@ impl From<&ipc::CurrentSettings> for SettingsView {
             keyboard_custom,
             led_mode,
             led_static,
+            led_config,
+            led_sleep_mode,
+            led_sleep_static,
+            led_sleep_config,
+            overheat_alert_c: s.overheat_alert_c,
+            telemetry_enabled: s.telemetry_enabled,
             charge: crate::ipc_client::intent_key(&s.charge),
         }
     }
@@ -127,6 +197,8 @@ pub struct CapabilitiesView {
     pub led_brightness: bool,
     pub led_animation: bool,
     pub battery_leds: bool,
+    /// The board has a battery gauge, so `Telemetry::battery` will be filled.
+    pub battery_info: bool,
     pub charge_supported: bool,
     /// Bounds for a user-defined range, when the board allows one at all.
     pub charge_custom_range: Option<(u8, u8)>,
@@ -138,7 +210,7 @@ pub struct CapabilitiesView {
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FanCapView {
-    /// "cpu" or "gpu", matching ipc::FanIndex.
+    /// "cpu" or "gpu", matching FanIndex.
     pub index: String,
     pub duty_max: u8,
 }
@@ -155,8 +227,8 @@ pub struct ChargePresetView {
     pub range: Option<(u8, u8)>,
 }
 
-impl From<&ipc::Capabilities> for CapabilitiesView {
-    fn from(c: &ipc::Capabilities) -> Self {
+impl From<&Capabilities> for CapabilitiesView {
+    fn from(c: &Capabilities) -> Self {
         Self {
             board: c.board.clone(),
             daemon_version: c.daemon_version.clone(),
@@ -165,8 +237,8 @@ impl From<&ipc::Capabilities> for CapabilitiesView {
                 .iter()
                 .map(|f| FanCapView {
                     index: match f.index {
-                        ipc::FanIndex::Cpu => "cpu".into(),
-                        ipc::FanIndex::Gpu => "gpu".into(),
+                        FanIndex::Cpu => "cpu".into(),
+                        FanIndex::Gpu => "gpu".into(),
                     },
                     duty_max: f.duty_max,
                 })
@@ -175,8 +247,8 @@ impl From<&ipc::Capabilities> for CapabilitiesView {
                 .sensors
                 .iter()
                 .map(|s| match s {
-                    ipc::SensorRole::Cpu => "cpu".to_string(),
-                    ipc::SensorRole::Sys => "sys".to_string(),
+                    SensorRole::Cpu => "cpu".to_string(),
+                    SensorRole::Sys => "sys".to_string(),
                 })
                 .collect(),
             power_profiles: c.power_profiles.iter().map(|p| p.to_string()).collect(),
@@ -187,6 +259,7 @@ impl From<&ipc::Capabilities> for CapabilitiesView {
             led_brightness: c.led.brightness,
             led_animation: c.led.animation,
             battery_leds: c.battery_leds,
+            battery_info: c.battery_info,
             charge_supported: c.charge.supported,
             charge_custom_range: c.charge.custom_range,
             charge_presets: c
@@ -197,7 +270,7 @@ impl From<&ipc::Capabilities> for CapabilitiesView {
                     name: name.clone(),
                     key: crate::ipc_client::intent_key(intent),
                     range: match intent {
-                        ipc::ChargeIntent::Preserve(Some(r)) => Some((r.min, r.max)),
+                        ChargeIntent::Preserve(Some(r)) => Some((r.min, r.max)),
                         _ => None,
                     },
                 })
@@ -214,7 +287,10 @@ impl From<&ipc::Capabilities> for CapabilitiesView {
 pub enum ConnectionStatus {
     Disconnected,
     Connecting,
-    Connected { daemon_version: (u8, u8) },
+    /// Empty version: connected, but capability discovery failed.
+    Connected { daemon_version: String },
+    /// The daemon runs, but refuses to touch this board's EC.
+    Unsupported { board: String, chip: Option<String> },
     Error { message: String },
 }
 
@@ -234,11 +310,8 @@ pub struct AppState {
     /// for a UI nobody is looking at — each EC read is a slow port-I/O call
     /// that can trigger an SMI.
     pub poll_paused: AtomicBool,
-    /// Whether closing the window hides it to the tray instead of quitting.
-    /// Mirrors the Settings toggle, which the frontend pushes on startup and on
-    /// change — the window-close handler lives in Rust and can't read the
-    /// zustand store itself.
-    pub close_to_tray: AtomicBool,
+    /// Window and tray behaviour, loaded from disk before the window shows.
+    pub shell_prefs: RwLock<ShellPrefs>,
     /// How often the poller pulls a telemetry sample, in milliseconds.
     /// Settable from the UI; the poller reads it after every tick so a
     /// change takes effect within the previous interval.
@@ -254,7 +327,7 @@ impl AppState {
             capabilities: RwLock::new(None),
             reconnect_signal: Notify::new(),
             poll_paused: AtomicBool::new(false),
-            close_to_tray: AtomicBool::new(true),
+            shell_prefs: RwLock::new(ShellPrefs::default()),
             poll_interval_ms: std::sync::atomic::AtomicU64::new(3000),
         }
     }
@@ -277,13 +350,49 @@ mod tests {
     #[test]
     fn connection_status_field_matches_frontend_contract() {
         let s = ConnectionStatus::Connected {
-            daemon_version: (0, 5),
+            daemon_version: "0.6.0".into(),
         };
         let json = serde_json::to_value(&s).expect("serialize");
         assert!(
             json.get("daemonVersion").is_some(),
             "frontend reads status.daemonVersion, but Rust serialized: {json}"
         );
+    }
+
+    /// The LED page feeds `ledConfig` straight back into `set_led_mode`, so it
+    /// has to keep the snake_case field names of the config itself.
+    #[test]
+    fn led_config_round_trips_through_the_settings_view() {
+        let view = SettingsView::from(&CurrentSettings {
+            led_mode: PowerLedMode::Animation(BreathConfig::PING),
+            led_on_sleep: PowerLedMode::Custom(40),
+            ..CurrentSettings::default()
+        });
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["ledMode"], "Animation");
+        assert_eq!(json["ledConfig"]["max_brightness"], "Max100Percent");
+        assert_eq!(json["ledSleepMode"], "Static");
+        assert_eq!(json["ledSleepStatic"], 40);
+        let back: BreathConfig = serde_json::from_value(json["ledConfig"].clone()).unwrap();
+        assert_eq!(back, BreathConfig::PING);
+    }
+
+    #[test]
+    fn battery_eta_targets_the_charge_limit() {
+        let info = BatteryInfo {
+            design_mah: 5200,
+            design_mv: 15400,
+            full_mah: 5000,
+            remaining_mah: 3000,
+            voltage_mv: 16000,
+            cycles: 12,
+            current_ma: 1000,
+            cells: 4,
+        };
+        // to 80% = 1000 mAh at 1 A, to 100% = 2000 mAh
+        assert_eq!(BatteryView::new(&info, 80).eta_min, Some(60));
+        assert_eq!(BatteryView::new(&info, 0).eta_min, Some(120));
+        assert_eq!(BatteryView::new(&info, 80).cell_mv, Some(4000));
     }
 
     /// FanCapView is serialized with rename_all = "camelCase" like every other

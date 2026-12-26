@@ -4,26 +4,41 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, async_runtime};
 
-use crate::ipc_client::IpcClient;
+use crate::ipc_client::{DiscoveryError, IpcClient};
 use crate::state::{AppState, ConnectionStatus};
 use crate::tray;
 
-/// Default interval between telemetry samples in milliseconds. The
-/// effective value lives in `AppState::poll_interval_ms` so the user can
-/// tune it from Settings — every IPC call becomes an EC port-I/O
-/// round-trip, and on most Lenovo / Lecoo boards those can fire SMIs.
-/// Three seconds is enough for a chart someone is looking at without
-/// bothering the EC pointlessly.
-const RECONNECT_DELAY_MS: u64 = 2000;
-/// When the window is hidden we keep the connection alive but skip
-/// telemetry round-trips entirely. This is the upper bound on how long we
-/// stay parked before re-checking the pause flag.
-const PAUSED_CHECK_MS: u64 = 5000;
+const RECONNECT_DELAY: Duration = Duration::from_secs(2);
+/// An unsupported board won't become supported on its own, only a new daemon
+/// can change the answer.
+const UNSUPPORTED_RETRY: Duration = Duration::from_secs(30);
+/// When the window is hidden we keep the connection alive but skip telemetry
+/// round-trips entirely. This is the upper bound on how long we stay parked
+/// before re-checking the pause flag.
+const PAUSED_CHECK: Duration = Duration::from_secs(5);
+/// How long the daemon's metrics thread gets to take a fresh sample after
+/// being woken up. It needs a dozen EC reads, a few milliseconds.
+const METRICS_WAKE: Duration = Duration::from_millis(250);
 
 pub fn start(app: AppHandle) {
     async_runtime::spawn(async move {
         run(app).await;
     });
+}
+
+/// Sleep that a "retry now", an interval change or a window show cuts short.
+async fn wait(state: &AppState, how_long: Duration) {
+    tokio::select! {
+        _ = tokio::time::sleep(how_long) => {}
+        _ = state.reconnect_signal.notified() => {}
+    }
+}
+
+/// The effective interval lives in `AppState` so the user can tune it from
+/// Settings — every sample is a series of EC port-I/O round-trips, and on
+/// these boards those can fire SMIs.
+fn poll_interval(state: &AppState) -> Duration {
+    Duration::from_millis(state.poll_interval_ms.load(Ordering::Relaxed).max(500))
 }
 
 async fn run(app: AppHandle) {
@@ -33,83 +48,91 @@ async fn run(app: AppHandle) {
         set_status(&app, &state, ConnectionStatus::Connecting);
 
         let mut client = match IpcClient::connect() {
-            Ok(mut c) => {
-                let version = c.daemon_version;
-
-                // Capabilities are static per board, so fetch them once here
-                // rather than on every tick. A failure is not fatal: the UI
-                // falls back to showing controls ungated, which is how the
-                // fork behaved before capability discovery existed.
-                match c.fetch_capabilities() {
-                    Ok(caps) => {
-                        tracing::info!(
-                            "board {} (daemon {}), {} fan(s), charge presets: {}",
-                            caps.board,
-                            caps.daemon_version,
-                            caps.fans.len(),
-                            caps.charge_presets.len()
-                        );
-                        *state.capabilities.write() = Some(caps.clone());
-                        let _ = app.emit("capabilities", &caps);
-                    }
-                    Err(e) => {
-                        tracing::warn!("capability discovery failed: {e}");
-                        *state.capabilities.write() = None;
-                    }
-                }
-
-                set_status(&app, &state, ConnectionStatus::Connected { daemon_version: version });
-                c
-            }
+            Ok(c) => c,
             Err(e) => {
-                let msg = e.to_string();
+                let msg = format!("{e:#}");
                 tracing::warn!("daemon connect failed: {msg}");
                 *state.last_connection_error.write() = Some(msg.clone());
                 set_status(&app, &state, ConnectionStatus::Error { message: msg });
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_millis(RECONNECT_DELAY_MS)) => {}
-                    _ = state.reconnect_signal.notified() => {
-                        tracing::info!("reconnect_now: poller woken up");
-                    }
-                }
+                wait(&state, RECONNECT_DELAY).await;
                 continue;
             }
         };
+
+        // Capabilities are static per board, so fetch them once here rather
+        // than on every tick.
+        let has_gauge = match client.fetch_capabilities() {
+            Ok(caps) => {
+                tracing::info!(
+                    "board {} (daemon {}), {} fan(s), charge presets: {}",
+                    caps.board,
+                    caps.daemon_version,
+                    caps.fans.len(),
+                    caps.charge_presets.len()
+                );
+                let has_gauge = caps.battery_info;
+                let daemon_version = caps.daemon_version.clone();
+                *state.capabilities.write() = Some(caps.clone());
+                let _ = app.emit("capabilities", &caps);
+                set_status(&app, &state, ConnectionStatus::Connected { daemon_version });
+                has_gauge
+            }
+            Err(DiscoveryError::Unsupported { board, chip }) => {
+                tracing::warn!("board {board} is not supported by the daemon");
+                *state.capabilities.write() = None;
+                set_status(&app, &state, ConnectionStatus::Unsupported { board, chip });
+                wait(&state, UNSUPPORTED_RETRY).await;
+                continue;
+            }
+            // Not fatal: the UI falls back to showing controls ungated
+            Err(DiscoveryError::Other(e)) => {
+                tracing::warn!("capability discovery failed: {e:#}");
+                *state.capabilities.write() = None;
+                set_status(&app, &state, ConnectionStatus::Connected { daemon_version: String::new() });
+                false
+            }
+        };
+
+        // True right after connecting or resuming: the daemon's last sample
+        // may be a minute old, so nudge it before showing numbers.
+        let mut stale = true;
 
         loop {
             if state.poll_paused.load(Ordering::Relaxed) {
                 // Window is hidden — sit on the connection and wait. A wake
                 // signal (resume/show) will pop us out early.
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_millis(PAUSED_CHECK_MS)) => {}
-                    _ = state.reconnect_signal.notified() => {}
-                }
+                wait(&state, PAUSED_CHECK).await;
+                stale = true;
                 continue;
             }
 
-            match client.fetch_telemetry() {
+            let interval = poll_interval(&state);
+            if stale {
+                if let Err(e) = client.wake_metrics(interval) {
+                    tracing::debug!("metrics wake-up failed: {e:#}");
+                }
+                tokio::time::sleep(METRICS_WAKE).await;
+                stale = false;
+            }
+
+            match client.fetch_telemetry(interval, has_gauge) {
                 Ok(t) => {
                     *state.last_telemetry.write() = Some(t.clone());
                     let _ = app.emit("telemetry", &t);
                     tray::update_tooltip(&app, &t);
                 }
                 Err(e) => {
-                    let msg = e.to_string();
+                    let msg = format!("{e:#}");
                     tracing::warn!("poll failed, will reconnect: {msg}");
                     *state.last_connection_error.write() = Some(msg);
                     // Drop the cached capabilities: the next daemon we reach
-                    // may be a different build, or the machine may have
-                    // resumed onto a different board profile.
+                    // may be a different build.
                     *state.capabilities.write() = None;
                     break;
                 }
             }
 
-            let interval_ms = state.poll_interval_ms.load(Ordering::Relaxed).max(500);
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(interval_ms)) => {}
-                _ = state.reconnect_signal.notified() => {}
-            }
+            wait(&state, interval).await;
         }
     }
 }

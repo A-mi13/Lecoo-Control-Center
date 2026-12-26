@@ -1,37 +1,131 @@
-use ipc::{FanIndex, FanMode, PowerProfile};
+use ipc::IpcRequest;
+use lecoo_types::ec_types::{FanIndex, FanMode, PowerProfile};
+use serde::Deserialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Wry};
 
-use crate::state::Telemetry;
+use crate::state::{AppState, Telemetry};
 use crate::tauri_cmds;
 
 pub const TRAY_ID: &str = "main-tray";
 
-pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Open window", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
+/// Menu strings. English until the webview has loaded and sent its own.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayLabels {
+    pub open: String,
+    pub quit: String,
+    pub profile: String,
+    pub silent: String,
+    pub default: String,
+    pub performance: String,
+    pub fans: String,
+    pub fan_auto: String,
+    pub fan_full: String,
+}
 
-    let prof_silent = MenuItem::with_id(app, "profile_silent", "Silent", true, None::<&str>)?;
-    let prof_default = MenuItem::with_id(app, "profile_default", "Default", true, None::<&str>)?;
-    let prof_perf = MenuItem::with_id(app, "profile_perf", "Performance", true, None::<&str>)?;
+impl Default for TrayLabels {
+    fn default() -> Self {
+        Self {
+            open: "Open window".into(),
+            quit: "Quit".into(),
+            profile: "Power profile".into(),
+            silent: "Silent".into(),
+            default: "Default".into(),
+            performance: "Performance".into(),
+            fans: "Fans".into(),
+            fan_auto: "Auto".into(),
+            fan_full: "Full".into(),
+        }
+    }
+}
+
+fn build_menu(app: &AppHandle, l: &TrayLabels) -> tauri::Result<Menu<Wry>> {
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+
     let profile_menu = Submenu::with_items(
         app,
-        "Power profile",
+        &l.profile,
         true,
-        &[&prof_silent, &prof_default, &prof_perf],
+        &[
+            &item("profile_silent", &l.silent)?,
+            &item("profile_default", &l.default)?,
+            &item("profile_perf", &l.performance)?,
+        ],
     )?;
-
-    let fan_auto = MenuItem::with_id(app, "fan_auto", "Auto", true, None::<&str>)?;
-    let fan_full = MenuItem::with_id(app, "fan_full", "Full", true, None::<&str>)?;
-    let fan_menu = Submenu::with_items(app, "Fans (CPU)", true, &[&fan_auto, &fan_full])?;
-
-    let menu = Menu::with_items(
+    let fan_menu = Submenu::with_items(
         app,
-        &[&show, &sep1, &profile_menu, &fan_menu, &sep2, &quit],
+        &l.fans,
+        true,
+        &[&item("fan_auto", &l.fan_auto)?, &item("fan_full", &l.fan_full)?],
     )?;
+
+    Menu::with_items(
+        app,
+        &[
+            &item("show", &l.open)?,
+            &PredefinedMenuItem::separator(app)?,
+            &profile_menu,
+            &fan_menu,
+            &PredefinedMenuItem::separator(app)?,
+            &item("quit", &l.quit)?,
+        ],
+    )
+}
+
+pub fn set_labels(app: &AppHandle, labels: &TrayLabels) -> tauri::Result<()> {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        tray.set_menu(Some(build_menu(app, labels)?))?;
+    }
+    Ok(())
+}
+
+pub fn set_visible(app: &AppHandle, visible: bool) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID)
+        && let Err(e) = tray.set_visible(visible)
+    {
+        tracing::warn!("tray visibility change failed: {e}");
+    }
+}
+
+/// Menu handlers run on the UI thread, so the pipe round-trips don't.
+fn apply_in_background(app: &AppHandle, what: &'static str, reqs: Vec<IpcRequest>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for req in reqs {
+            if let Err(e) = tauri_cmds::send_one(req) {
+                tracing::warn!("tray: {what} failed: {e}");
+            }
+        }
+        // An open page would otherwise keep showing the old selection
+        let _ = tauri::Emitter::emit(&app, "settings-changed", ());
+    });
+}
+
+fn set_profile(app: &AppHandle, profile: PowerProfile) {
+    apply_in_background(app, "power profile", vec![IpcRequest::SetPowerProfile(profile)]);
+}
+
+/// Every fan the board has. Both when capabilities aren't known yet.
+fn set_fans(app: &AppHandle, mode: FanMode) {
+    let has = |index: &str| {
+        app.state::<std::sync::Arc<AppState>>()
+            .capabilities
+            .read()
+            .as_ref()
+            .is_none_or(|c| c.fans.iter().any(|f| f.index == index))
+    };
+    let reqs = [("cpu", FanIndex::Cpu), ("gpu", FanIndex::Gpu)]
+        .into_iter()
+        .filter(|(name, _)| has(name))
+        .map(|(_, fan)| IpcRequest::SetFanMode { fan, mode })
+        .collect();
+    apply_in_background(app, "fan mode", reqs);
+}
+
+pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    let menu = build_menu(app, &TrayLabels::default())?;
 
     let icon = app
         .default_window_icon()
@@ -42,34 +136,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .icon(icon)
         .tooltip("Lecoo Control Center")
         .menu(&menu)
+        // Left click opens the window, the menu belongs to the right button
+        .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => bring_window_to_front(app),
             "quit" => app.exit(0),
-            "profile_silent" => {
-                if let Err(e) = tauri_cmds::apply_power_profile(PowerProfile::Silent) {
-                    tracing::warn!("tray: set silent failed: {e}");
-                }
-            }
-            "profile_default" => {
-                if let Err(e) = tauri_cmds::apply_power_profile(PowerProfile::Default) {
-                    tracing::warn!("tray: set default failed: {e}");
-                }
-            }
-            "profile_perf" => {
-                if let Err(e) = tauri_cmds::apply_power_profile(PowerProfile::Performance) {
-                    tracing::warn!("tray: set performance failed: {e}");
-                }
-            }
-            "fan_auto" => {
-                if let Err(e) = tauri_cmds::apply_fan_mode(FanIndex::Cpu, FanMode::Auto) {
-                    tracing::warn!("tray: fan auto failed: {e}");
-                }
-            }
-            "fan_full" => {
-                if let Err(e) = tauri_cmds::apply_fan_mode(FanIndex::Cpu, FanMode::Full) {
-                    tracing::warn!("tray: fan full failed: {e}");
-                }
-            }
+            "profile_silent" => set_profile(app, PowerProfile::Silent),
+            "profile_default" => set_profile(app, PowerProfile::Default),
+            "profile_perf" => set_profile(app, PowerProfile::Performance),
+            "fan_auto" => set_fans(app, FanMode::Auto),
+            "fan_full" => set_fans(app, FanMode::Full),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -87,7 +163,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn bring_window_to_front(app: &AppHandle) {
+pub fn bring_window_to_front(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();

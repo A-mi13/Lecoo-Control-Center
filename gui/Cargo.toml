@@ -19,11 +19,12 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1.0"
-bincode = "2.0"
 ipc = { path = "../ipc" }
+lecoo-types.workspace = true
 ureq = { version = "3", features = ["json"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-shell = "2"
+tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

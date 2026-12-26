@@ -1,38 +1,50 @@
 // #![windows_subsystem = "windows"]
 
 use anyhow::{Context, Result};
-use ipc::{CurrentSettings, IpcConnection, IpcRequest, IpcServer};
-use std::{sync::{Mutex, OnceLock}, thread};
+use ipc::{DaemonWorker, IpcServer};
+use lecoo_types::{caps, settings::CurrentSettings, telemetry::TelemetryData};
+use std::{
+    sync::{Mutex, OnceLock},
+    thread,
+};
 
 use crate::handlers::DaemonState;
 
 pub mod ec;
 mod handlers;
+mod legacy_state;
+mod metrics;
 mod services;
 mod telemetry;
 
 pub static EC: OnceLock<ec::EcDevice> = OnceLock::new();
 pub static STATE: OnceLock<Mutex<CurrentSettings>> = OnceLock::new();
-pub static UNSUPPORTED: OnceLock<ipc::UnsupportedInfo> = OnceLock::new();
+pub static UNSUPPORTED: OnceLock<caps::UnsupportedInfo> = OnceLock::new();
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn resolve_profile(args: &[String], board: &str) -> Option<&'static ec::BoardProfile> {
+/// Returns the (profile, forced)
+fn resolve_profile(args: &[String], board: &str) -> Option<(&'static ec::BoardProfile, bool)> {
     if let Some(i) = args.iter().position(|a| a == "--profile") {
         let id = args.get(i + 1)?;
         return match ec::by_id(id) {
-            Some(p) => { log::warn!("Forced board profile: {}", p.id); Some(p) }
+            Some(p) => {
+                log::warn!("Forced board profile: {}", p.id);
+                Some((p, true))
+            }
             None => {
-                log::error!("Unknown profile id: {id}. Known: {}",
-                    ec::PROFILES.iter().map(|p| p.id).collect::<Vec<_>>().join(", "));
+                log::error!(
+                    "Unknown profile id: {id}. Known: {}",
+                    ec::PROFILES.iter().map(|p| p.id).collect::<Vec<_>>().join(", ")
+                );
                 None
             }
         };
     }
-    ec::detect(board)
+    ec::detect(board).map(|p| (p, false))
 }
 
-fn process_ipc_connection(mut conn: IpcConnection) {
+fn process_ipc_connection(mut conn: DaemonWorker) {
     thread::spawn(move || {
         if let Err(e) = conn.accept_handshake() {
             log::error!("Handshake rejected: {}", e);
@@ -40,7 +52,7 @@ fn process_ipc_connection(mut conn: IpcConnection) {
         }
 
         loop {
-            match conn.recv::<IpcRequest>() {
+            match conn.recv() {
                 Ok(req) => {
                     let res = handlers::do_work(&req);
 
@@ -54,12 +66,11 @@ fn process_ipc_connection(mut conn: IpcConnection) {
                         log::error!("IPC recv error: {}", err);
                     } else {
                         // Save state on connection reset
-                        if let Ok(state) = STATE.get().unwrap().try_lock() {
+
+                        if let Some(state) = STATE.get().and_then(|m| m.lock().ok()) {
                             let _ = state.save();
                         } else {
-                            log::warn!(
-                                "Could not acquire lock to save state on connection reset"
-                            );
+                            log::warn!("Could not acquire lock to save state on connection reset");
                         }
                     }
                     break;
@@ -71,27 +82,12 @@ fn process_ipc_connection(mut conn: IpcConnection) {
 
 /// Process system/service events
 fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent>) {
-    use ipc::{PowerLedMode, BreathConfig};
-    let ec = EC.get().unwrap();
+    let ec = EC.get().expect("impossible crash");
 
     let read_and_save_state = |ec: &ec::EcDevice| {
         if let Ok(mut state) = handlers::get_state() {
             let _ = ec::read_keyboard_backlight(ec).map(|kbd| state.keyboard_backlight = kbd);
             let _ = ec::read_power_profile(ec).map(|profile| state.power_profile = profile);
-            // Only adopt the EC's charge state when it agrees with what the
-            // user asked for. A desired intent that couldn't be applied yet
-            // (daemon replied Precondition and stored it) must survive sleep
-            // and shutdown, otherwise saving `effective` here silently
-            // discards the request and the post-boot reconcile has nothing
-            // left to apply.
-            if let Ok((effective, _)) = ec::effective_charge(ec) {
-                if ec::charge_availability(ec, &state.charge)
-                    .map(|a| matches!(a, ec::Availability::Ready))
-                    .unwrap_or(false)
-                {
-                    state.charge = effective;
-                }
-            }
             let _ = state.save();
         } else {
             log::error!("Incomplete state save on event");
@@ -103,12 +99,14 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
 
         match event {
             services::InternalEvent::SystemShuttingDown | services::InternalEvent::SystemHibernating => {
-                let _ = ec::apply_led_mode(ec, &PowerLedMode::Auto);
+                let _ = ec::apply_led_mode(ec, &lecoo_types::ec_types::PowerLedMode::Auto);
                 read_and_save_state(ec);
             }
 
             services::InternalEvent::SystemSleeping => {
-                let _ = ec::apply_led_mode(ec, &PowerLedMode::Animation(BreathConfig::sleep()));
+                if let Ok(state) = handlers::get_state() {
+                    let _ = ec::apply_led_mode(ec, &state.led_on_sleep);
+                }
                 read_and_save_state(ec);
             }
 
@@ -126,6 +124,7 @@ fn process_service(rx_in_core: std::sync::mpsc::Receiver<services::InternalEvent
                 }
                 if let Ok(current) = ec::read_battery_rsoc(ec) {
                     let stop = ec::charge_stop_level(ec);
+                    // todo: prob move to 'metrics' for better updates
                     let _ = ec::apply_battery_leds(ec, current < stop, current >= stop);
                 }
             }
@@ -162,13 +161,17 @@ fn main() -> Result<()> {
         let _ = rx_in_core.recv();
         thread::sleep(std::time::Duration::from_secs(2));
     } else {
-        println!("The daemon has been launched in manual mode! Please, run it as a service. Otherwise, it will not work properly.");
-        log::warn!("The daemon has been launched in manual mode! Please, run it as a service. Otherwise, it will not work properly.");
+        const MSG: &str = "The daemon has been launched in manual mode! Please, run it as a service. Otherwise, it will not work properly";
+        eprintln!("{}", MSG);
+        log::warn!("{}", MSG);
     }
 
     // Linux just start the service
     #[cfg(not(windows))]
     let _service_worker = services::start(tx_to_core);
+
+    let daemon_state = CurrentSettings::load_or_default();
+    telemetry::init(daemon_state.telemetry_enabled, daemon_state.telemetry_client_id);
 
     let server = IpcServer::bind();
 
@@ -176,27 +179,35 @@ fn main() -> Result<()> {
     let board = services::get_board_name();
 
     let device = match resolve_profile(&args, &board) {
-        Some(profile) => {
+        Some((profile, forced)) => {
             log::info!("Detected motherboard {}.", profile.id);
-            Some(ec::EcDevice::new_with_profile(profile, insecure_mode)?)
+            match ec::EcDevice::new_with_profile(profile, insecure_mode) {
+                Ok(ec) => Some((ec, forced)),
+                Err(e) => {
+                    log::error!("Failed to initialize EC device: {e:#}");
+                    return Err(e);
+                }
+            }
         }
         None => {
             if insecure_mode {
-                log::error!("--insecure requires an explicit --profile <id>. Known: {}",
-                    ec::PROFILES.iter().map(|p| p.id).collect::<Vec<_>>().join(", "));
+                log::error!(
+                    "--insecure requires an explicit --profile <id>. Known: {}",
+                    ec::PROFILES.iter().map(|p| p.id).collect::<Vec<_>>().join(", ")
+                );
             }
             None
         }
     };
 
-    let Some(ec) = device else {
-        let chip = ec::probe_chip_only()
-            .map(|(id1, id2, ver)| format!("IT{:02X}{:02X}-{:02X}", id1, id2, ver));
+    let Some((ec, forced_profile)) = device else {
+        let chip =
+            ec::probe_chip_only().map(|(id1, id2, ver)| format!("IT{:02X}{:02X}-{:02X}", id1, id2, ver));
 
-        let _ = UNSUPPORTED.set(ipc::UnsupportedInfo {
-            board: board.clone(),
-            chip,
-        });
+        let _ = UNSUPPORTED.set(caps::UnsupportedInfo { board: board.clone(), chip: chip.clone() });
+
+        telemetry::send(TelemetryData::Unsupported { host: services::get_host_info(), chip });
+
         log::error!("Unsupported motherboard: {board}. Serving Unsupported over IPC.");
         serve_forever(server.context("Failed to bind IPC server")?);
     };
@@ -206,28 +217,25 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let daemon_state = CurrentSettings::load_or_default();
-    if let Err(e) = daemon_state.restore_state(&ec) {
+    let restore_error = daemon_state.restore_state(&ec).err().map(|e| {
         log::error!("Failed to restore EC state: {}", e);
-    }
-
-    telemetry::init(daemon_state.telemetry_enabled, daemon_state.telemetry_client_id);
+        e.to_string()
+    });
 
     if daemon_state.telemetry_enabled {
         // Telemetry is optional, so a failed EC read must not take the daemon
         // down with it. On Linux the /dev/port backend can genuinely fail here,
         // and `?` would have refused to start the service over a stat ping.
         match ec::read_system_info(&ec) {
-            Ok((chip_id1, chip_id2, chip_ver)) => {
-                let (cpu_name, os_name, motherboard) = services::get_system_info();
-                telemetry::send(ipc::TelemetryData::Startup {
-                    firmware: format!("IT{:02X}{:02X}-{:02X}", chip_id1, chip_id2, chip_ver),
-                    offset: ec.hram_offset(),
-                    cpu: cpu_name,
-                    os: os_name,
-                    motherboard,
-                });
-            }
+            Ok((chip_id1, chip_id2, chip_ver)) => telemetry::send(TelemetryData::Startup {
+                host: services::get_host_info(),
+                profile: ec.profile.id.to_string(),
+                forced_profile,
+                firmware: format!("IT{:02X}{:02X}-{:02X}", chip_id1, chip_id2, chip_ver),
+                hram_offset: ec.hram_offset(),
+                caps: Box::new(ec.profile.caps(VERSION)),
+                restore_error,
+            }),
             Err(e) => log::warn!("Skipping startup telemetry, EC read failed: {e}"),
         }
     }
@@ -246,7 +254,7 @@ fn main() -> Result<()> {
             let mut last_warned_ms = 0u64;
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
-                let Some(ec) = EC.get() else { continue; };
+                let Some(ec) = EC.get() else { continue };
                 let age = ec.lock_age_ms();
                 if age > 2000 && age != last_warned_ms {
                     log::warn!(
@@ -262,7 +270,7 @@ fn main() -> Result<()> {
         })
         .expect("failed to spawn ec-lock-watchdog");
 
-    #[cfg(target_os="linux")]
+    #[cfg(target_os = "linux")]
     println!("Daemon started. For reading logs: \"journalctl -t lecoo-daemon -f\"");
 
     thread::Builder::new()
@@ -271,6 +279,8 @@ fn main() -> Result<()> {
             process_service(rx_in_core);
         })
         .expect("failed to spawn daemon-service-listener");
+
+    metrics::start();
 
     serve_forever(server.context("Failed to bind IPC server")?);
 }

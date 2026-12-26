@@ -1,63 +1,17 @@
-use anyhow::{Context, Result, anyhow, bail};
-use ipc::{
-    ChargeIntent, ChargeLimit, ChargeRange, CurrentSettings, DaemonCommand, DaemonResponse,
-    FanIndex, FanMode, IpcRequest, IpcResponse, KeyboardBacklightLevel, PowerLedMode, PowerProfile,
+use std::time::Duration;
+
+use crate::{
+    ec::{self, EcDevice},
+    telemetry,
 };
-use crate::{ec::{self, EcDevice}, telemetry};
+use anyhow::{Context, Result, anyhow, bail};
+use ipc::{DaemonCommand, ErrorCode, IpcError, IpcRequest, IpcResponse, SystemInfo};
+use lecoo_types::{caps::ChargeStatus, ec_types::*, settings::CurrentSettings};
 
 #[cfg(windows)]
 const STATE_PATH: &str = "C:\\ProgramData\\LecooControl\\daemon_state.bin";
 #[cfg(not(windows))]
 const STATE_PATH: &str = "/var/lib/lecoo-control/daemon_state.bin";
-
-/// Decodes a persisted state blob, falling back to defaults for anything this
-/// build can't use.
-///
-/// The schema version is read on its own first. Decoding the whole struct up
-/// front cannot work across a layout change — it fails on some later field and
-/// never reaches a `state.version` check — which is why upgrading from 0.4.x
-/// logged "Failed decode state file!" rather than resetting cleanly. A version
-/// mismatch (or a blob that decodes to the current version but is truncated or
-/// otherwise malformed) is a reset, not an error: settings are re-derivable and
-/// refusing to start over a stale file would be worse.
-fn decode_state(bytes: &[u8]) -> CurrentSettings {
-    let cfg = bincode::config::standard();
-
-    let version: u16 = match bincode::decode_from_slice(bytes, cfg) {
-        Ok((v, _)) => v,
-        Err(e) => {
-            log::warn!("Cannot read state schema version ({e}); resetting to defaults");
-            return CurrentSettings::default();
-        }
-    };
-
-    if version != ipc::SETINGS_SCHEMA_VER {
-        log::warn!(
-            "State schema {} != {}, resetting to defaults",
-            version,
-            ipc::SETINGS_SCHEMA_VER
-        );
-        return CurrentSettings::default();
-    }
-
-    // The version matching doesn't prove the rest is ours: an older file's
-    // first field can coincidentally encode to the same number.
-    match bincode::decode_from_slice::<CurrentSettings, _>(bytes, cfg) {
-        Ok((state, consumed)) if consumed == bytes.len() => state,
-        Ok((_, consumed)) => {
-            log::warn!(
-                "State file has {} trailing byte(s) — not written by this schema; \
-                 resetting to defaults",
-                bytes.len() - consumed
-            );
-            CurrentSettings::default()
-        }
-        Err(e) => {
-            log::warn!("Failed to decode state file ({e}); resetting to defaults");
-            CurrentSettings::default()
-        }
-    }
-}
 
 pub trait DaemonState: Sized {
     fn load() -> Result<Self>;
@@ -71,23 +25,38 @@ impl DaemonState for CurrentSettings {
         let dir = std::path::Path::new(STATE_PATH).parent().context("Invalid state path")?;
         std::fs::create_dir_all(dir)?;
 
-        let file = std::fs::File::create(STATE_PATH)?;
-        let mut writer = std::io::BufWriter::new(file);
+        let tmp = format!("{STATE_PATH}.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(&tmp, STATE_PATH)?;
 
-        bincode::encode_into_std_write(self, &mut writer, bincode::config::standard())?;
         Ok(())
     }
 
     fn load() -> Result<Self> {
-        if !std::fs::exists(STATE_PATH).context("Cannot get access to state file")? {
-            return Ok(Self::default());
+        match std::fs::read(STATE_PATH) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(state) => Ok(state),
+                // Not JSON: most likely the bincode file of a pre-0.6 daemon
+                Err(json_err) => match crate::legacy_state::decode_v2(&bytes) {
+                    Some(state) => {
+                        log::info!("Migrated settings from the pre-0.6 state file");
+                        if let Err(e) = state.save() {
+                            log::warn!("Could not rewrite the migrated state file: {e}");
+                        }
+                        Ok(state)
+                    }
+                    None => Err(json_err).context("Failed to parse state file"),
+                },
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e).context("Failed to read state file"),
         }
-        let bytes = std::fs::read(STATE_PATH).context("Failed to open state file")?;
-        Ok(decode_state(&bytes))
     }
 
     fn load_or_default() -> Self {
-        Self::load().map_err(|err| log::error!("Load state error: {}", err)).unwrap_or_default()
+        Self::load()
+            .map_err(|err| log::error!("Load state error: {}", err))
+            .unwrap_or_default()
     }
 
     fn restore_state(&self, ec: &EcDevice) -> Result<()> {
@@ -109,10 +78,7 @@ impl DaemonState for CurrentSettings {
         if ec.profile.power.is_some() {
             step("power", ec::apply_power_profile(ec, &self.power_profile).map(|_| ()), &mut errors);
         }
-        for (index, mode) in [
-            (FanIndex::Cpu, &self.fan_mode_cpu),
-            (FanIndex::Gpu, &self.fan_mode_gpu),
-        ] {
+        for (index, mode) in [(FanIndex::Cpu, &self.fan_mode_cpu), (FanIndex::Gpu, &self.fan_mode_gpu)] {
             if ec.profile.fan(index).is_some() {
                 step("fan", ec::apply_fan_mode(ec, &index, mode), &mut errors);
             }
@@ -134,7 +100,7 @@ impl DaemonState for CurrentSettings {
 
 pub fn do_work(req: &IpcRequest) -> IpcResponse {
     if let Some(info) = crate::UNSUPPORTED.get() {
-        return IpcResponse::Unsupported(info.clone());
+        return IpcResponse::Error(IpcError::new(ErrorCode::UnsupportedHardware, "", Some(info.clone())));
     }
     let ec = crate::EC.get().unwrap();
 
@@ -146,24 +112,38 @@ pub fn do_work(req: &IpcRequest) -> IpcResponse {
         IpcRequest::GetChargeLimit => get_charge_limit(ec),
         IpcRequest::GetPowerProfile => get_power_profile(ec),
         IpcRequest::GetKeyboardBacklight => get_keyboard_backlight(ec),
-        IpcRequest::GetCapabilities => get_capabilities(ec),
         IpcRequest::GetChargeStatus => get_charge_status(ec),
+        IpcRequest::GetBatteryInfo => get_battery_info(ec),
+        // todo: `since` once there is history to page through, for now it's always the latest sample
+        IpcRequest::GetMetrics { live, since: _ } => {
+            // todo: move to func
+            if let Some(ms) = live {
+                crate::metrics::watch(std::time::Duration::from_millis(*ms as u64));
+            }
+            crate::metrics::METRICS
+                .lock()
+                .map(|m| IpcResponse::Metrics(m.clone()))
+                .map_err(|_| anyhow!("Metrics lock poisoned"))
+        }
 
         // SETTERS:
         IpcRequest::SetPowerProfile(profile) => set_power_profile(ec, profile),
         IpcRequest::SetFanMode { fan, mode } => set_fan_mode(ec, fan, mode),
         IpcRequest::SetKeyboardBacklight(level) => set_keyboard_backlight(ec, level),
         IpcRequest::SetLedMode(mode) => set_led_mode(ec, mode),
+        IpcRequest::FlashLed { effect, duration_ms } => flash_led(ec, effect, *duration_ms),
         IpcRequest::SetChargeIntent(intent) => set_charge_intent(ec, intent),
         IpcRequest::SetChargeLimit(limit) => set_charge_limit_legacy(ec, limit),
 
         // Daemon command
         IpcRequest::DaemonCommand(command) => process_daemon_command(ec, command),
+
+        IpcRequest::Unknown => Ok(IpcResponse::Error(IpcError::new(ErrorCode::UnsupportedRequest, "", None))),
     };
 
     match result {
         Ok(success) => success,
-        Err(err) => IpcResponse::Error(format!("Processing request failed: {}", err)),
+        Err(err) => IpcResponse::Error(IpcError::new(ErrorCode::Internal, err.to_string(), None)),
     }
 }
 
@@ -171,11 +151,17 @@ fn process_daemon_command(ec: &EcDevice, command: &DaemonCommand) -> Result<IpcR
     match command {
         DaemonCommand::RestoreDefaults => {
             let mut state = get_state()?;
-            *state = CurrentSettings::default();
+            // Hardware defaults only. Resetting the consent flag too would
+            // silently opt a user back into telemetry they had turned off.
+            *state = CurrentSettings {
+                telemetry_enabled: state.telemetry_enabled,
+                telemetry_client_id: state.telemetry_client_id,
+                ..CurrentSettings::default()
+            };
             state.save()?;
             state.restore_state(ec)?;
             Ok(IpcResponse::Success)
-        },
+        }
 
         DaemonCommand::ActivateTelemetry(is_enabled) => {
             let mut state = get_state()?;
@@ -189,34 +175,67 @@ fn process_daemon_command(ec: &EcDevice, command: &DaemonCommand) -> Result<IpcR
                 telemetry::disable();
                 Ok(IpcResponse::TelemetryDisabledInfo)
             }
-        },
+        }
 
         DaemonCommand::ApplySettings => {
             let state = get_state()?;
             state.restore_state(ec)?;
             Ok(IpcResponse::Success)
         }
-        DaemonCommand::GetSettings => Ok(IpcResponse::DaemonResponse(DaemonResponse::Settings(get_state()?.clone()))),
-        DaemonCommand::GetTelemetryId => Ok(IpcResponse::DaemonResponse(DaemonResponse::TelemetryId(get_state()?.telemetry_client_id))),
+
+        DaemonCommand::GetSettings => Ok(IpcResponse::Settings(Box::new(get_state()?.clone()))),
+        DaemonCommand::GetTelemetryId => Ok(IpcResponse::TelemetryId(get_state()?.telemetry_client_id)),
+        DaemonCommand::GetCapabilities => {
+            Ok(IpcResponse::Capabilities(Box::new(ec.profile.caps(crate::VERSION))))
+        }
+        DaemonCommand::SetOverheatAlert(c) => {
+            let mut state = get_state()?;
+            state.overheat_alert_c = *c;
+            let _ = state.save();
+            Ok(IpcResponse::Success)
+        }
+        DaemonCommand::SetLedOnSleep(mode) => {
+            let mut state = get_state()?;
+            state.led_on_sleep = *mode;
+            let _ = state.save();
+            Ok(IpcResponse::Success)
+        }
+        DaemonCommand::Read(addr) => Ok(IpcResponse::Byte(ec.read_abs(*addr)?)),
+        #[cfg(feature = "unsafe_write_using_ipc")]
+        DaemonCommand::Write(addr, val) => {
+            log::warn!("Raw IPC write: {addr:#06X} = {val:#04X}");
+            ec.write(ec::Addr::Reg(*addr), *val)?;
+            Ok(IpcResponse::Success)
+        }
+        #[cfg(not(feature = "unsafe_write_using_ipc"))]
+        DaemonCommand::Write(..) => Ok(IpcResponse::Error(IpcError::new(
+            ErrorCode::UnsupportedRequest,
+            "Daemon was built without unsafe_write_using_ipc",
+            None,
+        ))),
 
         // Reachable: any pipe client can send these. A `todo!()` here panicked
         // the connection thread and left the caller waiting for a reply that
         // never came.
-        other => Ok(IpcResponse::Error(format!(
-            "Daemon command {other:?} is not implemented"
+        DaemonCommand::ActivateProcessSuspend(_)
+        | DaemonCommand::RunPrepareShutdown
+        | DaemonCommand::RunPrepareSuspend
+        | DaemonCommand::RunPrepareResume => Ok(IpcResponse::Error(IpcError::new(
+            ErrorCode::UnsupportedRequest,
+            format!("Daemon command {command:?} is not implemented"),
+            None,
         ))),
+        DaemonCommand::Unknown => {
+            Ok(IpcResponse::Error(IpcError::new(ErrorCode::UnsupportedRequest, "", None)))
+        }
     }
 }
 
 // Getters
 
-fn get_capabilities(ec: &EcDevice) -> Result<IpcResponse> {
-    Ok(IpcResponse::Capabilities(Box::new(ec.profile.caps(crate::VERSION))))
-}
-
 fn get_charge_status(ec: &EcDevice) -> Result<IpcResponse> {
     let desired = get_state()?.charge;
-    let (effective, thresholds) = ec::effective_charge(ec)?;
+    let (effective, thresholds) = ec::effective_for(ec, &desired)?;
 
     let pending = if effective == desired {
         None
@@ -227,7 +246,7 @@ fn get_charge_status(ec: &EcDevice) -> Result<IpcResponse> {
         }
     };
 
-    Ok(IpcResponse::ChargeStatus(ipc::ChargeStatus {
+    Ok(IpcResponse::ChargeStatus(ChargeStatus {
         desired,
         effective,
         soc: ec::read_battery_rsoc(ec)?,
@@ -238,11 +257,13 @@ fn get_charge_status(ec: &EcDevice) -> Result<IpcResponse> {
 
 fn set_charge_intent(ec: &EcDevice, intent: &ChargeIntent) -> Result<IpcResponse> {
     match ec::charge_availability(ec, intent)? {
-        ec::Availability::Unsupported(reason) => return Ok(IpcResponse::Error(reason)),
+        ec::Availability::Unsupported(reason) => {
+            return Ok(IpcResponse::Error(IpcError::new(ErrorCode::UnsupportedHardware, reason, None)));
+        }
         ec::Availability::Blocked(reason) => {
             get_state()?.charge = *intent;
             let _ = get_state()?.save();
-            return Ok(IpcResponse::Precondition(reason));
+            return Ok(IpcResponse::Error(IpcError::new(ErrorCode::Precondition, reason, None)));
         }
         ec::Availability::Ready => {}
     }
@@ -267,7 +288,19 @@ fn set_charge_limit_legacy(ec: &EcDevice, limit: &ChargeLimit) -> Result<IpcResp
 fn get_charge_limit(ec: &EcDevice) -> Result<IpcResponse> {
     let (min, max) = ec::read_charge_limit(ec)?;
     let current = ec::read_battery_rsoc(ec)?;
-    Ok(IpcResponse::ChargeLimit(min, max, current))
+    Ok(IpcResponse::ChargeLimit { min, max, current })
+}
+
+fn get_battery_info(ec: &EcDevice) -> Result<IpcResponse> {
+    if ec.profile.battery_gauge.is_none() {
+        return Ok(IpcResponse::Error(IpcError::new(
+            ErrorCode::UnsupportedHardware,
+            "Battery gauge is not supported on this board",
+            None,
+        )));
+    }
+    let info = ec::read_battery_info(ec)?;
+    Ok(IpcResponse::BatteryInfo(info))
 }
 
 fn get_power_profile(ec: &EcDevice) -> Result<IpcResponse> {
@@ -283,20 +316,26 @@ fn get_keyboard_backlight(ec: &EcDevice) -> Result<IpcResponse> {
 fn get_system_state(ec: &EcDevice) -> Result<IpcResponse> {
     let (chip_id1, chip_id2, chip_ver) = ec::read_system_info(ec)?;
 
-    let chip_name = format!("IT{:02X}{:02X}", chip_id1, chip_id2);
+    let chip = format!("IT{:02X}{:02X}", chip_id1, chip_id2);
     let revision = format!("{:02X}", chip_ver);
 
-    Ok(IpcResponse::SystemInfo(chip_name, revision, ec.hram_offset(), crate::VERSION.to_string()))
+    let info = SystemInfo {
+        chip,
+        revision,
+        hram_offset: ec.hram_offset(),
+        daemon_version: crate::VERSION.to_string(),
+    };
+    Ok(IpcResponse::SystemInfo(info))
 }
 
 fn get_fans_rpm(ec: &EcDevice) -> Result<IpcResponse> {
-    let (cpu_rpm, gpu_rpm) = ec::read_fans_rpm(ec)?;
-    Ok(IpcResponse::FanRPM(cpu_rpm, gpu_rpm))
+    let (cpu, gpu) = ec::read_fans_rpm(ec)?;
+    Ok(IpcResponse::FanRpm { cpu, gpu })
 }
 
 fn get_temperatures(ec: &EcDevice) -> Result<IpcResponse> {
-    let (cpu_temp, sys_temp) = ec::read_temperatures(ec)?;
-    Ok(IpcResponse::Temp(cpu_temp, sys_temp))
+    let (cpu_c, sys_c) = ec::read_temperatures(ec)?;
+    Ok(IpcResponse::Temps { cpu_c, sys_c })
 }
 
 // Setters
@@ -306,8 +345,11 @@ pub fn get_state() -> Result<std::sync::MutexGuard<'static, CurrentSettings>> {
     crate::STATE
         .get()
         .ok_or_else(|| anyhow!("State not initialized. How did you get here?"))?
-        .try_lock()
-        .map_err(|_| anyhow!("State locked, cannot acquire lock"))
+        // Blocking on purpose: with `try_lock` a setter that raced the metrics
+        // tick had already written the EC, then failed to record it and
+        // reported an error for a change that did happen.
+        .lock()
+        .map_err(|_| anyhow!("State lock poisoned"))
 }
 
 fn set_keyboard_backlight(ec: &EcDevice, level: &KeyboardBacklightLevel) -> Result<IpcResponse> {
@@ -345,90 +387,8 @@ fn set_led_mode(ec: &EcDevice, mode: &PowerLedMode) -> Result<IpcResponse> {
     Ok(IpcResponse::Success)
 }
 
-#[cfg(test)]
-mod state_schema_tests {
-    use super::*;
-    use bincode::Encode;
-    use ipc::{ChargeLimit, KeyboardBacklightLevel, PowerLedMode};
-
-    /// Byte-exact mirror of the pre-v2 `CurrentSettings`: no `version` field,
-    /// old field order, `ChargeLimit` instead of `ChargeIntent`.
-    #[derive(Encode)]
-    struct CurrentSettingsV1 {
-        power_profile: PowerProfile,
-        keyboard_backlight: KeyboardBacklightLevel,
-        fan_mode_cpu: FanMode,
-        fan_mode_gpu: FanMode,
-        charge_limit: ChargeLimit,
-        led_mode: PowerLedMode,
-        telemetry_enabled: bool,
-        telemetry_client_id: u64,
-    }
-
-    fn encode<T: Encode>(v: &T) -> Vec<u8> {
-        bincode::encode_to_vec(v, bincode::config::standard()).unwrap()
-    }
-
-    /// A 0.4.x state file must reset to defaults, not surface a decode error.
-    #[test]
-    fn v1_state_file_resets_to_defaults() {
-        let bytes = encode(&CurrentSettingsV1 {
-            power_profile: PowerProfile::Default,
-            keyboard_backlight: KeyboardBacklightLevel::Medium,
-            fan_mode_cpu: FanMode::Auto,
-            fan_mode_gpu: FanMode::Auto,
-            charge_limit: ChargeLimit::Balanced,
-            led_mode: PowerLedMode::Auto,
-            telemetry_enabled: true,
-            telemetry_client_id: 12725305564705168898,
-        });
-
-        let state = decode_state(&bytes);
-        assert_eq!(state.version, ipc::SETINGS_SCHEMA_VER);
-        assert_eq!(state.power_profile, CurrentSettings::default().power_profile);
-    }
-
-    /// Nastier variant: `PowerProfile::Performance` encodes to 2, which equals
-    /// SETINGS_SCHEMA_VER, so the version gate alone would wave this through.
-    /// It must still be rejected rather than pushed to the EC as if it were ours.
-    #[test]
-    fn v1_file_whose_first_byte_matches_schema_version_is_rejected() {
-        let bytes = encode(&CurrentSettingsV1 {
-            power_profile: PowerProfile::Performance,
-            keyboard_backlight: KeyboardBacklightLevel::Low,
-            fan_mode_cpu: FanMode::Auto,
-            fan_mode_gpu: FanMode::Auto,
-            charge_limit: ChargeLimit::FullCapacity,
-            led_mode: PowerLedMode::Auto,
-            telemetry_enabled: true,
-            telemetry_client_id: 7,
-        });
-        assert_eq!(bytes[0] as u16, ipc::SETINGS_SCHEMA_VER, "precondition");
-
-        let state = decode_state(&bytes);
-        let default = CurrentSettings::default();
-        assert_eq!(state.version, default.version);
-        assert_eq!(state.keyboard_backlight, default.keyboard_backlight);
-        assert_eq!(state.fan_mode_cpu, default.fan_mode_cpu);
-    }
-
-    /// A round trip of the current schema must survive untouched.
-    #[test]
-    fn current_schema_round_trips() {
-        let mut original = CurrentSettings::default();
-        original.power_profile = PowerProfile::Performance;
-        original.fan_mode_cpu = FanMode::Full;
-        original.telemetry_client_id = 424242;
-
-        let state = decode_state(&encode(&original));
-        assert_eq!(state.power_profile, PowerProfile::Performance);
-        assert_eq!(state.fan_mode_cpu, FanMode::Full);
-        assert_eq!(state.telemetry_client_id, 424242);
-    }
-
-    #[test]
-    fn empty_or_truncated_file_resets_to_defaults() {
-        assert_eq!(decode_state(&[]).version, ipc::SETINGS_SCHEMA_VER);
-        assert_eq!(decode_state(&[2]).version, ipc::SETINGS_SCHEMA_VER);
-    }
+fn flash_led(ec: &'static EcDevice, effect: &BreathConfig, duration_ms: u16) -> Result<IpcResponse> {
+    let restore = get_state()?.led_mode;
+    ec::flash_led(ec, *effect, Duration::from_millis(duration_ms as u64), restore)?;
+    Ok(IpcResponse::Success)
 }

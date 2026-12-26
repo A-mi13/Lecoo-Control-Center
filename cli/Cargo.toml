@@ -9,11 +9,13 @@ edition = "2024"
 
 [dependencies]
 ipc = { path = "../ipc" }
+lecoo-types.workspace = true
 lexopt = "0.3"
 anyhow = "1.0"
 rust-i18n = "3"
 sys-locale = "0.3"
 strsim = "0.11.1"
+ctrlc = "3"
 
 [package.metadata.i18n]
 available-locales = ["en", "ru", "zh-CN"]

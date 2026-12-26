@@ -26,9 +26,12 @@ pub fn collect(app_state: &Arc<AppState>, log_ctl: &Arc<LogControl>) -> String {
 
     match &*app_state.connection.read() {
         ConnectionStatus::Connected { daemon_version } => {
+            buf.push_str(&format!("- Daemon: v{daemon_version} (connected)\n"));
+        }
+        ConnectionStatus::Unsupported { board, chip } => {
             buf.push_str(&format!(
-                "- Daemon: v{}.{} (connected)\n",
-                daemon_version.0, daemon_version.1
+                "- Daemon: (unsupported board {board}, chip {})\n",
+                chip.as_deref().unwrap_or("unknown")
             ));
         }
         ConnectionStatus::Connecting => buf.push_str("- Daemon: (connecting)\n"),
@@ -36,6 +39,9 @@ pub fn collect(app_state: &Arc<AppState>, log_ctl: &Arc<LogControl>) -> String {
         ConnectionStatus::Error { message } => {
             buf.push_str(&format!("- Daemon: (error: {message})\n"));
         }
+    }
+    if let Some(caps) = &*app_state.capabilities.read() {
+        buf.push_str(&format!("- Board: {}\n", caps.board));
     }
     buf.push('\n');
 

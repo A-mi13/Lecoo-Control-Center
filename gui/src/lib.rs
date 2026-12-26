@@ -3,6 +3,7 @@ pub mod ipc_client;
 pub mod logging;
 pub mod poller;
 pub mod power_status;
+pub mod prefs;
 pub mod state;
 pub mod tauri_cmds;
 pub mod tray;
@@ -11,6 +12,9 @@ pub mod updates;
 use tauri::Manager;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::prefs::StartMode;
 
 pub fn run() {
     let _log_ctl = logging::init(false);
@@ -18,6 +22,11 @@ pub fn run() {
     let app_state = Arc::new(state::AppState::new());
 
     tauri::Builder::default()
+        // Must come first. With the window hidden in the tray, launching the
+        // app again used to start a second copy with its own poller.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::bring_window_to_front(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -31,10 +40,15 @@ pub fn run() {
             tauri_cmds::set_power_profile,
             tauri_cmds::set_fan_mode,
             tauri_cmds::set_charge_intent,
+            tauri_cmds::set_charge_range,
             tauri_cmds::get_capabilities,
             tauri_cmds::get_settings,
             tauri_cmds::set_keyboard_backlight,
             tauri_cmds::set_led_mode,
+            tauri_cmds::set_led_on_sleep,
+            tauri_cmds::flash_led,
+            tauri_cmds::set_overheat_alert,
+            tauri_cmds::set_usage_stats,
             tauri_cmds::restore_defaults,
             tauri_cmds::open_logs_dir,
             tauri_cmds::get_diagnostics_bundle,
@@ -43,32 +57,60 @@ pub fn run() {
             tauri_cmds::get_autostart,
             tauri_cmds::reconnect_now,
             tauri_cmds::set_poll_paused,
-            tauri_cmds::set_close_to_tray,
+            tauri_cmds::set_shell_prefs,
+            tauri_cmds::set_tray_labels,
             tauri_cmds::set_poll_interval,
             tauri_cmds::check_for_updates,
         ])
         .setup(move |app| {
-            poller::start(app.handle().clone());
-            if let Err(e) = tray::install(app.handle()) {
-                tracing::warn!("tray install failed: {e}");
+            let prefs = prefs::load(app.handle());
+            *app_state.shell_prefs.write() = prefs;
+
+            // The poller reads the pause flag, so settle it before it starts.
+            let start_mode = prefs.start_mode();
+            if start_mode == StartMode::Tray {
+                app_state.poll_paused.store(true, Ordering::Relaxed);
             }
+            poller::start(app.handle().clone());
+
+            let has_tray = match tray::install(app.handle()) {
+                Ok(()) => {
+                    tray::set_visible(app.handle(), prefs.show_tray_icon);
+                    true
+                }
+                Err(e) => {
+                    tracing::warn!("tray install failed: {e}");
+                    false
+                }
+            };
+
             if let Some(window) = app.get_webview_window("main") {
+                // The window is created hidden (tauri.conf.json), otherwise it
+                // would flash on screen before being minimized.
+                match start_mode {
+                    StartMode::Tray if has_tray => {}
+                    StartMode::Taskbar => {
+                        let _ = window.minimize();
+                        let _ = window.show();
+                    }
+                    _ => {
+                        let _ = window.show();
+                        app_state.poll_paused.store(false, Ordering::Relaxed);
+                    }
+                }
+
                 let w = window.clone();
                 let st = app_state.clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        // Respect the Settings toggle: with close-to-tray off,
-                        // closing the window means quitting, which is what the
-                        // toggle promises.
-                        if !st.close_to_tray.load(std::sync::atomic::Ordering::Relaxed) {
+                        if !has_tray || !st.shell_prefs.read().close_hides() {
                             return;
                         }
                         let _ = w.hide();
                         api.prevent_close();
                         // Window is gone — stop pestering the EC until the
                         // user brings it back via the tray icon.
-                        st.poll_paused
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        st.poll_paused.store(true, Ordering::Relaxed);
                     }
                 });
             }

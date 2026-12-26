@@ -1,21 +1,24 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
 
-use anyhow::{Result, bail};
-use ipc::PowerLedMode;
 use super::EcDevice;
 use crate::ec::{Addr, LedOps, PwmSpec};
+use anyhow::{Result, bail};
+use lecoo_types::ec_types::{BreathConfig, PowerLedMode};
 
 static IS_LED_ALREADY_CUSTOM: AtomicBool = AtomicBool::new(false);
+/// Bumped by every LED change, so a flash timer knows somebody else took the LED meanwhile
+static LED_GEN: AtomicU32 = AtomicU32::new(0);
 
 pub fn apply_led_mode(ec: &EcDevice, mode: &PowerLedMode) -> Result<()> {
+    LED_GEN.fetch_add(1, Ordering::Relaxed);
     match ec.profile.led {
         LedOps::None => bail!("Board {} has no controllable power LED", ec.profile.id),
 
         LedOps::Pwm { pwm } => match mode {
             PowerLedMode::Auto => set_auto(ec, pwm, None),
             PowerLedMode::Custom(brightness) => set_custom(ec, pwm, None, *brightness),
-            PowerLedMode::Animation(_) =>
-                bail!("Board {} has no hardware LED animation", ec.profile.id),
+            PowerLedMode::Animation(_) => bail!("Board {} has no hardware LED animation", ec.profile.id),
         },
 
         LedOps::PwmBreath { pwm, breath_en, breath_step, breath_delay } => match mode {
@@ -28,8 +31,8 @@ pub fn apply_led_mode(ec: &EcDevice, mode: &PowerLedMode) -> Result<()> {
                 ec.with_batch(|b| {
                     b.write(pwm.prescaler, 0x00)?;
                     b.write(pwm.cycle, 0xFF)?;
-                    b.write(breath_step, config.breath_step_register())?;
-                    b.write(breath_delay, config.breath_delay_register())?;
+                    b.write(breath_step, breath_step_register(&config))?;
+                    b.write(breath_delay, breath_delay_register(&config))?;
                     b.write(breath_en, 0x01)
                 })
             }
@@ -37,8 +40,38 @@ pub fn apply_led_mode(ec: &EcDevice, mode: &PowerLedMode) -> Result<()> {
     }
 }
 
+/// Plays `effect` for `duration`, then puts `restore` back.
+/// Skips the restore if the LED was changed meanwhile (new mode, sleep, another flash). Returns right away
+pub fn flash_led(
+    ec: &'static EcDevice,
+    effect: BreathConfig,
+    duration: Duration,
+    restore: PowerLedMode,
+) -> Result<()> {
+    // no breath engine, so at least a visible full-brightness blink
+    let mode = match ec.profile.led {
+        LedOps::Pwm { .. } => PowerLedMode::Custom(0xFF),
+        _ => PowerLedMode::Animation(effect),
+    };
+    apply_led_mode(ec, &mode)?;
+    let generation = LED_GEN.load(Ordering::Relaxed);
+
+    std::thread::spawn(move || {
+        std::thread::sleep(duration);
+        // a change not atomic, fine for a LED
+        if LED_GEN.load(Ordering::Relaxed) == generation
+            && let Err(e) = apply_led_mode(ec, &restore)
+        {
+            log::warn!("LED restore after flash failed: {e}");
+        }
+    });
+    Ok(())
+}
+
 pub fn apply_battery_leds(ec: &EcDevice, orange_on: bool, white_on: bool) -> Result<()> {
-    let Some(spec) = ec.profile.battery_leds else { return Ok(()) };
+    let Some(spec) = ec.profile.battery_leds else {
+        return Ok(());
+    };
 
     let mut port = ec.read(spec.port)?;
     let set = |on: bool, mask: u8, port: &mut u8| {
@@ -51,6 +84,18 @@ pub fn apply_battery_leds(ec: &EcDevice, orange_on: bool, white_on: bool) -> Res
 }
 
 // ------ helpers ------
+
+/// Creates the value for the breath_step register (LCR1)
+#[inline]
+pub fn breath_step_register(c: &BreathConfig) -> u8 {
+    ((c.max_brightness as u8) << 4) | ((c.step_down as u8) << 2) | (c.step_up as u8)
+}
+
+/// Creates the value for the breath_delay register (LCR2)
+#[inline]
+pub fn breath_delay_register(c: &BreathConfig) -> u8 {
+    ((c.delay_at_max as u8) << 4) | (c.delay_at_min as u8)
+}
 
 #[inline]
 fn enter_custom(ec: &EcDevice, pwm: PwmSpec) -> Result<()> {
